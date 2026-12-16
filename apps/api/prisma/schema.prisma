@@ -1,5 +1,6 @@
 generator client {
-  provider = "prisma-client-js"
+  provider   = "prisma-client-js"
+  engineType = "client"
 }
 
 datasource db {
@@ -99,6 +100,9 @@ model Event {
   status               EventStatus  @default(DRAFT)
   categoryId           String       @db.Uuid
   venueId              String       @db.Uuid
+  maxCapacity          Int          @default(0)
+  featured             Boolean      @default(false)
+  registrationOpensAt  DateTime?
   registrationDeadline DateTime?
   cancellationPolicy   String?      @db.Text
   rules                String?      @db.Text
@@ -112,6 +116,9 @@ model Event {
   tickets              Ticket[]
   scanRecords          ScanRecord[]
   @@index([status, registrationDeadline])
+  @@index([status, featured])
+  @@index([categoryId])
+  @@index([venueId])
 }
 model EventSchedule {
   id        String   @id @default(uuid()) @db.Uuid
@@ -120,18 +127,22 @@ model EventSchedule {
   endsAt    DateTime
   event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
   @@index([eventId, startsAt])
+  @@index([startsAt])
 }
 model TicketType {
-  id        String   @id @default(uuid()) @db.Uuid
-  eventId   String   @db.Uuid
-  name      String
-  price     Decimal  @db.Decimal(10, 2)
-  capacity  Int
-  soldCount Int      @default(0)
-  createdAt DateTime @default(now())
-  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  attendees BookingAttendee[]
-  tickets   Ticket[]
+  id            String    @id @default(uuid()) @db.Uuid
+  eventId       String    @db.Uuid
+  name          String
+  description   String?
+  price         Decimal   @db.Decimal(10, 2)
+  capacity      Int
+  soldCount     Int       @default(0)
+  salesStartsAt DateTime?
+  salesEndsAt   DateTime?
+  createdAt     DateTime  @default(now())
+  event         Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  attendees     BookingAttendee[]
+  tickets       Ticket[]
   @@unique([eventId, name])
   @@index([eventId])
 }
