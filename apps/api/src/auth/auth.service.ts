@@ -13,7 +13,7 @@ export class AuthService {
     if (existing) throw new ConflictException('An account with this email already exists');
     const passwordHash = await bcrypt.hash(input.password, 12);
     const user = await this.prisma.user.create({
-      data: { email, passwordHash, roles: { create: { role: 'ATTENDEE' } }, profile: { create: { name: input.name.trim() } } },
+      data: { email, passwordHash, roles: { create: { role: 'STUDENT' } }, profile: { create: { name: input.name.trim() } } },
       select: { id: true, email: true, profile: { select: { name: true } }, roles: { select: { role: true } } },
     });
     return this.issueToken(user);

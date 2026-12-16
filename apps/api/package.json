@@ -5,6 +5,8 @@
   "scripts": {
     "start:dev": "nest start --watch",
     "build": "nest build",
+    "test": "jest --runInBand",
+    "test:watch": "jest --watch",
     "start": "node dist/main",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev"
@@ -19,14 +21,18 @@
     "bcryptjs": "^2.4.3",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",
+    "dotenv": "^18.0.10",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1"
   },
   "devDependencies": {
     "@nestjs/cli": "^10.4.9",
     "@types/bcryptjs": "^2.4.6",
+    "@types/jest": "^30.0.0",
     "@types/node": "^22.10.5",
+    "jest": "^30.5.2",
     "prisma": "^6.2.1",
+    "ts-jest": "^29.4.15",
     "typescript": "^5.7.2"
   }
 }

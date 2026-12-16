@@ -8,9 +8,9 @@ datasource db {
 }
 
 enum Role {
-  ATTENDEE
+  STUDENT
   ADMIN
-  ENTRY_STAFF
+  STAFF
 }
 enum EventStatus {
   DRAFT
