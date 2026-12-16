@@ -2,16 +2,27 @@
 
 Single-organizer college event booking, payments and QR entry platform. This TypeScript monorepo contains a NestJS API, Next.js web app, Expo mobile app, shared contracts and Prisma/PostgreSQL schema.
 
-## Foundation status (Phase 1.1)
+## Status
+
+### Phase 2 — event management & discovery (current)
+
+- **Public event API**: `GET /events` (search, category, date-range and upcoming filters, sorting, pagination), `GET /events/featured`, `GET /events/categories`, `GET /events/:id` (by UUID or slug). Only `PUBLISHED` events are ever returned; drafts and cancelled events return 404.
+- **Admin event API** (ADMIN only): full CRUD plus `publish`, `unpublish`, `cancel`, guarded delete (drafts without bookings only) and poster upload/removal. Overview statistics (`GET /admin/events/stats`) are computed live from PostgreSQL — no fabricated booking/revenue numbers.
+- **Student API**: `GET/PATCH /students/me` (profile plus booking/ticket history, which stays empty until Phase 3).
+- **Poster uploads** behind a `StorageService` abstraction with a local-disk implementation: MIME + magic-byte validation, 5 MB cap, generated UUID filenames, files served from `/uploads/*`; only the URL is stored in PostgreSQL.
+- **Web app**: student homepage (hero search, featured/upcoming sections, category chips), event discovery page with filters and pagination, event detail pages with ticket types and a Phase-3 booking placeholder, login/register, protected student dashboard, and a full admin console (overview stats, event table with search/filter/pagination, create/edit forms with multi-ticket editor, publish/unpublish/cancel/delete dialogs). All data comes from the live API through Next.js rewrites (`/api/*` and `/uploads/*` are proxied to the backend).
+- **Prisma**: `engineType = "client"` (Rust-free query compiler) with the `pg` driver adapter — no native engine binaries required at runtime. Two migrations exist: `20261216145605_foundation` and `20261216161000_phase2_event_management` (adds `Event.maxCapacity`, `Event.featured`, `Event.registrationOpensAt`, ticket sales windows, indexes and CHECK constraints for non-negative capacity/quantity/price).
+- **Tests**: 78 passing (unit + opt-in PostgreSQL integration) covering public listing, detail lookup, draft/cancelled visibility, ADMIN creation, STUDENT/STAFF rejection, publish/unpublish/cancel, delete guards, DTO capacity/price/ticket validation and poster upload validation.
+
+### Phase 1.1 — foundation
 
 - PostgreSQL model for identity and roles, events, bookings, tickets, payment/refund records, scans, notifications and audit logs.
 - Email/password registration and login with bcrypt hashing (cost 12), JWT bearer tokens (12-hour expiry), input validation and duplicate-email handling.
 - Role guards with `ADMIN`, `STUDENT` and `STAFF`; new accounts can only self-register as `STUDENT`. `/access/student`, `/access/staff` and `/access/admin` illustrate role-gated API routes.
 - Next.js upgraded to the latest tested 15.x release; web production build succeeds.
 - Expo Android JavaScript bundle succeeds. Native mobile features have not yet been implemented.
-- Automated API unit tests for registration, password hashes, login, invalid/duplicate credentials, token expiry and role access. PostgreSQL integration test is opt-in.
 
-This is a stabilized foundation, **not a production-ready event booking product**. Admin/user provisioning, event CRUD, booking and inventory logic, Razorpay, tickets, scanner, refunds and end-to-end tests remain outstanding. No privileged registration route exists; admin/staff roles need controlled provisioning before use.
+**Still deferred to Phase 3**: Razorpay payments, ticket purchasing, QR generation/scanning, refunds, email delivery and booking inventory reservation. No privileged registration route exists; admin/staff roles need controlled provisioning (the dev seed script creates an admin).
 
 ## Required software
 
@@ -33,7 +44,7 @@ Copy-Item .env.example .env
 docker compose up -d postgres
 npm ci
 npm run db:generate
-npm run db:migrate -- --name foundation
+npm run db:migrate
 ```
 
 Open separate terminals in the repository root:
@@ -54,7 +65,7 @@ cp .env.example .env
 docker compose up -d postgres
 npm ci
 npm run db:generate
-npm run db:migrate -- --name foundation
+npm run db:migrate
 ```
 
 Start each service in its own terminal from repository root with `npm run dev:api`, `npm run dev:web`, or `npm run dev:mobile`.
@@ -65,10 +76,51 @@ PostgreSQL Compose maps port 5432 and uses the development-only user/password in
 
 ```bash
 npm run db:generate
-npm run db:migrate -- --name foundation
+npm run db:migrate
 npm run test -w @campuspass/api
 npm run build
 ```
+
+### Phase 2 quick start (local)
+
+```bash
+cp .env.example .env         # set DATABASE_URL, JWT_SECRET (32+ chars), WEB_URL
+docker compose up -d postgres
+npm ci
+npm run db:generate
+npm run db:migrate           # applies any pending migrations; never resets data
+npm run seed -w @campuspass/api   # dev categories, demo events, admin + student accounts
+npm run dev:api              # http://localhost:4000
+npm run dev:web              # http://localhost:3000
+```
+
+Seed credentials (development only — override with `ADMIN_EMAIL`/`ADMIN_PASSWORD`, `STUDENT_EMAIL`/`STUDENT_PASSWORD`):
+
+- Admin: `admin@campuspass.edu` / `AdminPass123!`
+- Student: `student@campuspass.edu` / `StudentPass123!`
+
+The web app proxies `/api/*` and `/uploads/*` to the API via `API_PROXY_URL` (default `http://127.0.0.1:4000`), so the browser never needs the backend origin. Uploaded posters live in `apps/api/uploads/` (git-ignored); seed demo posters are attached only if that directory contains the matching files.
+
+### API surface (Phase 2)
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/events` | public | Paginated published events (`search`, `category`, `from`, `to`, `upcoming`, `sort`, `page`, `pageSize`) |
+| GET | `/events/featured` | public | Featured published events |
+| GET | `/events/categories` | public | Categories with published-event counts |
+| GET | `/events/:idOrSlug` | public | Published event detail (404 otherwise) |
+| GET | `/admin/events/stats` | ADMIN | Overview counters computed from the DB |
+| GET | `/admin/events` | ADMIN | Admin listing (`search`, `category`, `status`, `sort`, paging) |
+| GET | `/admin/events/:id` | ADMIN | Admin event detail (any status) |
+| POST | `/admin/events` | ADMIN | Create draft event with nested ticket types |
+| PATCH | `/admin/events/:id` | ADMIN | Update fields / replace ticket lineup |
+| PATCH | `/admin/events/:id/publish` | ADMIN | Publish (validates schedule, tickets, capacity) |
+| PATCH | `/admin/events/:id/unpublish` | ADMIN | Return to draft |
+| PATCH | `/admin/events/:id/cancel` | ADMIN | Cancel permanently |
+| DELETE | `/admin/events/:id` | ADMIN | Delete draft without bookings |
+| POST | `/admin/events/:id/poster` | ADMIN | Upload poster (multipart `file`) |
+| DELETE | `/admin/events/:id/poster` | ADMIN | Remove poster |
+| GET/PATCH | `/students/me` | STUDENT | Own profile + booking/ticket history |
 
 Database connectivity integration test (requires working PostgreSQL and a generated client): set `RUN_DB_INTEGRATION=1` and `DATABASE_URL`, then run `npm run test -w @campuspass/api`. The health endpoint is `GET http://localhost:4000/health`. Register with `POST /auth/register` and JSON `{ "email": "student@example.edu", "name": "Student", "password": "at-least-8-chars" }`; login at `POST /auth/login`. Use returned `accessToken` as `Authorization: Bearer <token>` for `/access/student`, `/access/staff`, or `/access/admin`.
 
@@ -76,7 +128,7 @@ Database connectivity integration test (requires working PostgreSQL and a genera
 
 - **Docker not found / daemon unavailable:** install and start Docker Desktop (Windows/macOS) or Docker Engine (Linux), then retry `docker compose up -d postgres`. Or provision PostgreSQL separately and update `DATABASE_URL`.
 - **Port 5432 is busy:** change the host side of the Compose port mapping, e.g. `"5433:5432"`, and update the host port in `DATABASE_URL`.
-- **Prisma engine download/network failure:** `prisma generate` and migration need Prisma native engines from `binaries.prisma.sh`. Check proxy/firewall access, rerun `npm ci` and `npm run db:generate`; this environment could not reach the engine host, so schema validation/migration could not be completed here.
+- **Prisma engine download/network failure:** the generated client is configured with `engineType = "client"` (Rust-free query compiler + `pg` driver adapter), so *runtime* needs no engine binaries. The Prisma CLI (`prisma generate`, `prisma migrate`) still downloads its schema engine from `binaries.prisma.sh` on first use. If that host is unreachable, generation can be forced with dummy path overrides (e.g. `PRISMA_SCHEMA_ENGINE_BINARY=/tmp/fake PRISMA_QUERY_ENGINE_LIBRARY=/tmp/fake.so npx prisma generate` in `apps/api`) and migrations can be applied by running the SQL in `apps/api/prisma/migrations/*/migration.sql` directly, inserting matching rows into `_prisma_migrations`. On a normal network `npm ci && npm run db:generate && npm run db:migrate` works unchanged.
 - **API exits on startup:** check PostgreSQL is healthy, `DATABASE_URL` is reachable, `.env` is at repo root, and `JWT_SECRET` is at least 32 characters. For production it must not be omitted.
 - **Expo entry/bundling issues in the monorepo:** run the command from `apps/mobile` (`npx expo start` or `npx expo export --platform android`), rather than invoking Expo from the repository root.
 - **Stale or inconsistent dependencies:** remove `node_modules` and rerun `npm ci` (do not delete `package-lock.json`).
