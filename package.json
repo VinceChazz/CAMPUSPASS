@@ -1,0 +1,14 @@
+{
+  "name": "campuspass",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev:api": "npm run start:dev -w @campuspass/api",
+    "dev:web": "npm run dev -w @campuspass/web",
+    "dev:mobile": "npm run start -w @campuspass/mobile",
+    "db:generate": "npm run prisma:generate -w @campuspass/api",
+    "db:migrate": "npm run prisma:migrate -w @campuspass/api",
+    "build": "npm run build -w @campuspass/shared && npm run build -w @campuspass/api && npm run build -w @campuspass/web"
+  }
+}
