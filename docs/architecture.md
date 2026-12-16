@@ -6,7 +6,7 @@ Next.js web and Expo mobile clients call the NestJS JSON API over HTTPS. The API
 
 ## Data model
 
-`User` has a unique normalized email, password hash and optional profile. `UserRole` gives a user one or more of ATTENDEE, ADMIN and ENTRY_STAFF. Events belong to a category and venue and have schedules and ticket types. A booking belongs to one user and event and contains attendee rows and individual tickets. Each attendee maps to one ticket; each ticket has a unique ticket number, a unique hash of its random token, and independent status. Payment/refund records belong to bookings. Scan records retain event, ticket, staff, gate, outcome and timestamp. Notifications and audit logs are separately indexed.
+`User` has a unique normalized email, password hash and optional profile. `UserRole` gives a user one or more of STUDENT, ADMIN and STAFF. Events belong to a category and venue and have schedules and ticket types. A booking belongs to one user and event and contains attendee rows and individual tickets. Each attendee maps to one ticket; each ticket has a unique ticket number, a unique hash of its random token, and independent status. Payment/refund records belong to bookings. Scan records retain event, ticket, staff, gate, outcome and timestamp. Notifications and audit logs are separately indexed.
 
 Inventory must be protected using serializable or row-locking transactions, not an in-memory check. Ticket consumption must be a conditional database update from CONFIRMED to USED; only the transaction that changes one row may grant entry. Persist rejected scan attempts too.
 
