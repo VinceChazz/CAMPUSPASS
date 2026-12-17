@@ -166,4 +166,7 @@ The initial lockfile reported 61 advisories. A non-forced `npm audit fix` and a 
 
 ## Deployment
 
+**Verification builds without touching the production build:** set `NEXT_DIST_DIR=<directory>` before `npm run dev -w @campuspass/web` or `npm run build -w @campuspass/web`. The default is `.next`. A non-default directory makes Next rewrite `apps/web/tsconfig.json` and `apps/web/next-env.d.ts`, so revert those two files afterwards (`git checkout -- apps/web/tsconfig.json apps/web/next-env.d.ts`) and delete the directory.
+
+
 Production requires managed PostgreSQL, strong secret management, HTTPS, restricted CORS, backups, monitoring, object storage, email and validated payment webhooks. Razorpay is not implemented; keep any merchant account in test mode. Complete remaining booking, payment, digital-ticket, staff-scanner and mobile phases before release. See `docs/architecture.md` and `docs/launch-checklist.md`.
