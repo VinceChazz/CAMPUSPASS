@@ -36,6 +36,9 @@ const securityHeaders = [
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // Default is .next (production builds and `next start`). NEXT_DIST_DIR lets a verification run use a
+  // separate build directory so it never overwrites an existing build.
+  ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
   },
