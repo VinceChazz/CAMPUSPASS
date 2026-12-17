@@ -1,18 +1,33 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
+import { resolveJwtSecret } from '../config/jwt-secret';
+import { SESSION_TTL_SECONDS } from './auth.constants';
+import { AccountService } from './account.service';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { LoginLockout } from './login-lockout';
 import { AccessController } from './access.controller';
 import { AuthGuard } from './auth.guard';
 import { RolesGuard } from './roles.guard';
-import { PrismaService } from '../prisma.service';
-const jwtSecret = process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' ? '' : 'development-only-secret-change-me');
-if (jwtSecret.length < 32) throw new Error('JWT_SECRET must be configured with at least 32 characters');
 
 @Module({
-  imports: [JwtModule.register({ secret: jwtSecret, signOptions: { expiresIn: '12h' } })],
+  imports: [
+    // Resolved when the module is instantiated (application start-up), so a missing or weak secret stops the boot.
+    JwtModule.registerAsync({
+      useFactory: () => ({
+        secret: resolveJwtSecret(),
+        signOptions: { algorithm: 'HS256', expiresIn: SESSION_TTL_SECONDS },
+      }),
+    }),
+  ],
   controllers: [AuthController, AccessController],
-  providers: [AuthService, PrismaService, AuthGuard, RolesGuard],
-  exports: [JwtModule, AuthGuard, RolesGuard],
+  providers: [
+    AuthService,
+    AccountService,
+    AuthGuard,
+    RolesGuard,
+    { provide: LoginLockout, useFactory: () => new LoginLockout() },
+  ],
+  exports: [JwtModule, AuthGuard, RolesGuard, AuthService, AccountService],
 })
 export class AuthModule {}
