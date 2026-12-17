@@ -24,12 +24,19 @@ describe('security environment parsing', () => {
     expect(cookiesAreSecure({ COOKIE_SECURE: 'false' } as NodeJS.ProcessEnv)).toBe(false);
   });
 
-  it('trusts no proxy by default, and only explicit values otherwise', () => {
+  it('trusts no proxy by default, and only the listed TRUSTED_PROXIES entries otherwise', () => {
     expect(trustProxySetting({} as NodeJS.ProcessEnv)).toBe(false);
-    expect(trustProxySetting({ TRUST_PROXY: 'true' } as NodeJS.ProcessEnv)).toBe(1);
-    expect(trustProxySetting({ TRUST_PROXY: '2' } as NodeJS.ProcessEnv)).toBe(2);
-    expect(trustProxySetting({ TRUST_PROXY: 'loopback' } as NodeJS.ProcessEnv)).toBe(false);
+    const trust = trustProxySetting({ TRUSTED_PROXIES: '127.0.0.1, 10.0.0.0/8' } as NodeJS.ProcessEnv);
+    expect(typeof trust).toBe('function');
+    expect((trust as (a: string) => boolean)('127.0.0.1')).toBe(true);
+    expect((trust as (a: string) => boolean)('10.4.5.6')).toBe(true);
+    expect((trust as (a: string) => boolean)('203.0.113.9')).toBe(false);
   });
+
+  it('refuses the legacy TRUST_PROXY flag instead of silently ignoring it', () => {
+    expect(() => trustProxySetting({ TRUST_PROXY: '1' } as NodeJS.ProcessEnv)).toThrow(/replaced by TRUSTED_PROXIES/);
+  });
+
 
   it('falls back to 120 requests per minute for invalid rate limits', () => {
     expect(rateLimitPerMinute({} as NodeJS.ProcessEnv)).toBe(120);

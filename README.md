@@ -29,9 +29,25 @@ Single-organizer college event booking, payments and QR entry platform. This Typ
 - **Web** (Next.js): the session is an httpOnly, `Secure`, `SameSite=Strict` cookie named `cp_session`. JavaScript never receives the token. Writes send the double-submit CSRF token from the readable `cp_csrf` cookie in the `X-CSRF-Token` header. Browser requests with a foreign `Origin` are refused.
 - **Mobile** (Expo): `POST /auth/mobile/login` and `/auth/mobile/register` return a bearer token. Store it only with `expo-secure-store` (`apps/mobile/src/auth/tokenStore.ts`).
 - **Revocation**: every token carries the account's session version (`updatedAt`). Role changes (`AccountService.setRoles`), deactivation (an empty role list) and `POST /auth/logout-all` invalidate existing sessions on their next request. Roles are reloaded from PostgreSQL on every request.
-- **Limits**: login is limited to 10 attempts per 15 minutes per IP and each account is locked for 15 minutes after 10 failed sign-ins (the per-account lock does not depend on IP, so it still holds when source addresses are rotated); registration is limited to 5 per hour per IP, and all other routes to `RATE_LIMIT_PER_MINUTE` per IP. Limits are in process memory (see the limitations section). Behind a reverse proxy, set `TRUST_PROXY=1` only if the proxy overwrites `X-Forwarded-For`; otherwise clients can forge it.
+- **Limits**: login is limited to 10 attempts per 15 minutes per IP and each account is locked for 15 minutes after 10 failed sign-ins (the per-account lock does not depend on IP, so it still holds when source addresses are rotated); registration is limited to 5 per hour per IP, and all other routes to `RATE_LIMIT_PER_MINUTE` per IP. Limits are in process memory (see the limitations section). Client IPs are resolved at the trusted boundary; see **Client IP and proxy trust** below.
+### Client IP and proxy trust
+
+Per-IP limits need the real client address, but the web proxy would otherwise make every browser look like one IP. The trust model is:
+
+1. **Web server** (`apps/web/server.mjs`, started by `npm run start`/`dev`). It runs before Next's rewrites, so the `/api` proxy sees it. It removes every client-supplied forwarding header (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`, and others) and writes one server-resolved `X-Forwarded-For`. It reads a chain only when the socket is listed in `WEB_TRUSTED_PROXIES`, and then takes the rightmost entry that is not a trusted proxy. The leftmost entry is never used.
+2. **API** (`TRUSTED_PROXIES`). It reads `X-Forwarded-For` only when the socket peer is listed. Other peers are keyed by their socket address, so a client cannot pick its own rate-limit identity by sending a header.
+
+Deployment requirements:
+
+- Set `TRUSTED_PROXIES` to the web server's address (`127.0.0.1,::1` when both run on one host; the API then sees the web server as the socket peer). An empty value means every browser shares the web server's IP, and the API logs a warning at boot.
+- If an edge load balancer or reverse proxy sits in front of the web server, set `WEB_TRUSTED_PROXIES` to that edge's address. The edge must **overwrite** or **append to** `X-Forwarded-For` with the address it received. Do not pass a client's header through unchanged.
+- Keep the API port off the public internet and reachable only from the web server. A client that reaches the API directly is keyed by its own socket address, which is safe, but the browser-to-API path is designed to go through the web server.
+- `TRUST_PROXY` has been removed. The API refuses to start while it is set, so an old boolean cannot silently widen trust.
+- Per-account login lockout does not depend on IP and continues to apply everywhere.
+- Limits are per process. Running several web or API instances needs a shared store (for example Redis), which is not implemented.
+
 - **JWT_SECRET is mandatory**. There is no fallback. Placeholder and short values are rejected at start-up.
-- **Logout** clears this browser's cookies. A token copied elsewhere remains valid until it expires (12 hours) unless `POST /auth/logout-all` is called. Per-session revocation needs a session table, planned for a later step.
+- **Logout** clears this browser's cookies. A token copied elsewhere remains valid until it expires (12 hours) unless `POST /auth/logout-all` is called. Per-session revocation needs a session table or session version column; the review and proposal are in `docs/session-revocation.md`. Profile edits do not revoke sessions.
 
 **Local development after this change:** set `JWT_SECRET` in `.env` before starting the API. Browsers accept `Secure` cookies on `http://localhost`. For plain-HTTP testing from another device on the LAN, set `COOKIE_SECURE=false`.
 

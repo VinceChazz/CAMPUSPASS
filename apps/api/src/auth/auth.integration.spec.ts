@@ -15,6 +15,13 @@ import { CSRF_COOKIE, SESSION_COOKIE } from './auth.constants';
 const enabled = process.env.RUN_DB_INTEGRATION === '1' && Boolean(process.env.DATABASE_URL);
 const describeIf = enabled ? describe : describe.skip;
 
+// These suites hash with production bcrypt cost (12), and a login for an unknown
+// account also runs a cost-12 comparison (timing equaliser). That is roughly 300ms of
+// CPU per attempt, so a sequence of ten attempts takes ~3.5s on a shared 2-vCPU box.
+// Jest's default 5s test timeout then fails intermittently under CPU contention. Give
+// the DB-backed suite explicit headroom; the production cost is unchanged.
+jest.setTimeout(60_000);
+
 const WEB = 'http://localhost:3000';
 const PASSWORD = 'IntegrationPass1!';
 const SUFFIX = `auth-${Date.now().toString(36)}`;
@@ -167,6 +174,20 @@ describeIf('Authentication and sessions (PostgreSQL)', () => {
   });
 
   describe('session revocation', () => {
+    it('profile edits do not revoke sessions (they write UserProfile, not the User row that carries the session version)', async () => {
+      const user = await makeAccount('profile-edit', 'STUDENT');
+      const token = await mobileLogin(user.email);
+      const before = await prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { updatedAt: true } });
+      await request(http)
+        .patch('/students/me')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name: 'Renamed Student', phone: '+911234567890' })
+        .expect(200);
+      const after = await prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { updatedAt: true } });
+      expect(after.updatedAt.getTime()).toBe(before.updatedAt.getTime());
+      await request(http).get('/students/me').set('Authorization', `Bearer ${token}`).expect(200);
+    });
+
     it('logout-all invalidates bearer and cookie sessions on their next request', async () => {
       const address = email('revoke-all');
       const user = await makeAccount('revoke-all', 'STUDENT');
@@ -242,23 +263,84 @@ describeIf('Authentication rate limits (PostgreSQL)', () => {
     http = app.getHttpServer();
   });
 
-  it('per-account lockout holds even when the client rotates forged X-Forwarded-For addresses', async () => {
-    // Simulates a deployment that trusts the proxy header, which is exactly where spoofing would bypass the IP limiter.
-    const previous = process.env.TRUST_PROXY;
-    process.env.TRUST_PROXY = '1';
-    const proxied = await buildApp();
+  // Runs `fn` against an app whose trusted-proxy list is `trusted`, then restores the env.
+  async function withTrustedProxies<T>(trusted: string | undefined, fn: (server: any) => Promise<T>): Promise<T> {
+    const previous = process.env.TRUSTED_PROXIES;
+    if (trusted === undefined) delete process.env.TRUSTED_PROXIES;
+    else process.env.TRUSTED_PROXIES = trusted;
+    const instance = await buildApp();
     try {
-      const prisma = proxied.get(PrismaService);
-      const victim = await prisma.user.create({
-        data: {
-          email: `victim-${SUFFIX}@example.edu`,
-          passwordHash: await bcrypt.hash(PASSWORD, 4),
-          roles: { create: { role: 'STUDENT' } },
-          profile: { create: { name: 'Victim' } },
-        },
-      });
-      createdUserIds.push(victim.id);
-      const server = proxied.getHttpServer();
+      return await fn(instance.getHttpServer());
+    } finally {
+      await instance.close();
+      if (previous === undefined) delete process.env.TRUSTED_PROXIES;
+      else process.env.TRUSTED_PROXIES = previous;
+    }
+  }
+
+  async function makeVictim(label: string) {
+    const prisma = app.get(PrismaService);
+    const user = await prisma.user.create({
+      data: {
+        email: `${label}-${SUFFIX}@example.edu`,
+        passwordHash: await bcrypt.hash(PASSWORD, 4),
+        roles: { create: { role: 'STUDENT' } },
+        profile: { create: { name: label } },
+      },
+    });
+    createdUserIds.push(user.id);
+    return user;
+  }
+
+  it('ignores a forged X-Forwarded-For from a peer that is not a trusted proxy (per-IP limit still applies)', async () => {
+    // The test socket is 127.0.0.1, which is NOT on this list, so the header must be ignored.
+    await withTrustedProxies('10.9.9.9', async (server) => {
+      // Distinct non-existent accounts, so only the per-IP limiter can trip.
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        await request(server)
+          .post('/auth/mobile/login')
+          .set('X-Forwarded-For', `203.0.113.${attempt + 1}`)
+          .send({ email: `spoof-${attempt}-${SUFFIX}@example.edu`, password: 'WrongPass123!' })
+          .expect(401);
+      }
+      await request(server)
+        .post('/auth/mobile/login')
+        .set('X-Forwarded-For', '198.51.100.250')
+        .send({ email: `spoof-final-${SUFFIX}@example.edu`, password: 'WrongPass123!' })
+        .expect(429);
+    });
+  });
+
+  it('keeps independent budgets for distinct client IPs behind a trusted proxy', async () => {
+    const attacker = await makeVictim('attacked');
+    const bystander = await makeVictim('bystander');
+    await withTrustedProxies('127.0.0.1', async (server) => {
+      // Client A exhausts its per-IP budget (against a different account, so the per-account lock is not what trips).
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        await request(server)
+          .post('/auth/mobile/login')
+          .set('X-Forwarded-For', '198.51.100.10')
+          .send({ email: `spray-${attempt}-${SUFFIX}@example.edu`, password: 'WrongPass123!' })
+          .expect(401);
+      }
+      await request(server)
+        .post('/auth/mobile/login')
+        .set('X-Forwarded-For', '198.51.100.10')
+        .send({ email: attacker.email, password: PASSWORD })
+        .expect(429);
+      // Client B, a different IP, still logs in normally.
+      await request(server)
+        .post('/auth/mobile/login')
+        .set('X-Forwarded-For', '198.51.100.20')
+        .send({ email: bystander.email, password: PASSWORD })
+        .expect(201);
+    });
+  });
+
+  it('per-account lockout holds even when the client rotates forged X-Forwarded-For addresses', async () => {
+    const victim = await makeVictim('victim');
+    await withTrustedProxies('127.0.0.1', async (server) => {
+      // The socket is trusted, so the header is honoured; rotating it must not reset the account lock.
       for (let attempt = 0; attempt < 10; attempt += 1) {
         await request(server)
           .post('/auth/mobile/login')
@@ -272,18 +354,7 @@ describeIf('Authentication rate limits (PostgreSQL)', () => {
         .send({ email: victim.email, password: PASSWORD })
         .expect(429);
       expect(blocked.body.message).toMatch(/Too many failed sign-in attempts/);
-    } finally {
-      process.env.TRUST_PROXY = previous;
-      await proxied.close();
-    }
-  });
-
-  afterAll(async () => {
-    const prisma = app.get(PrismaService);
-    const found = await prisma.user.findMany({ where: { email: { endsWith: `-${SUFFIX}@example.edu` } }, select: { id: true } });
-    const ids = [...createdUserIds, ...found.map((row) => row.id)];
-    if (ids.length) await prisma.user.deleteMany({ where: { id: { in: ids } } });
-    await app.close();
+    });
   });
 
   it('limits repeated login attempts per IP and returns 429 without revealing account state', async () => {
