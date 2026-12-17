@@ -26,3 +26,7 @@ Generate a high-entropy random token per ticket using a cryptographic RNG. Persi
 ## Configuration
 
 See `.env.example`. Never commit real secrets. Production must use HTTPS, managed secrets, restricted database networking, backups, monitoring, secret rotation, secure rate limits and hardened auth/session policy.
+
+## Phase 2 modules
+
+The API is split into feature modules: `events` (public read model), `admin` (ADMIN-only event lifecycle and statistics), `students` (own-profile read/update) and `storage` (a global `StorageService` port with a local-disk adapter; an S3-compatible adapter can replace it without touching callers). Guards are exported from `auth` and applied per controller: every `/admin/*` route requires `ADMIN`, every `/students/*` route requires `STUDENT`, and public routes only ever read `PUBLISHED` events. Event dates live in `EventSchedule` (one row per event in Phase 2, multi-day schedules remain possible); ticket lineup changes are matched by name so sold inventory is never silently deleted. All admin mutations write `AuditLog` rows. The web app is a Next.js App Router client of the API: requests go to relative `/api/...` and `/uploads/...` URLs which `next.config.mjs` rewrites to the backend, keeping the browser origin-independent. Poster bytes never touch PostgreSQL — only the generated `/uploads/<uuid>.<ext>` reference is stored.

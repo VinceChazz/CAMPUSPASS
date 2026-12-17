@@ -13,5 +13,6 @@ if (jwtSecret.length < 32) throw new Error('JWT_SECRET must be configured with a
   imports: [JwtModule.register({ secret: jwtSecret, signOptions: { expiresIn: '12h' } })],
   controllers: [AuthController, AccessController],
   providers: [AuthService, PrismaService, AuthGuard, RolesGuard],
+  exports: [JwtModule, AuthGuard, RolesGuard],
 })
 export class AuthModule {}
