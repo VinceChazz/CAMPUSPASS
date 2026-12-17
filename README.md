@@ -24,6 +24,17 @@ Single-organizer college event booking, payments and QR entry platform. This Typ
 
 **Still deferred to Phase 3**: Razorpay payments, ticket purchasing, QR generation/scanning, refunds, email delivery and booking inventory reservation. No privileged registration route exists; admin/staff roles need controlled provisioning (the dev seed script creates an admin).
 
+## Authentication and session security (Phase 3 Step 0)
+
+- **Web** (Next.js): the session is an httpOnly, `Secure`, `SameSite=Strict` cookie named `cp_session`. JavaScript never receives the token. Writes send the double-submit CSRF token from the readable `cp_csrf` cookie in the `X-CSRF-Token` header. Browser requests with a foreign `Origin` are refused.
+- **Mobile** (Expo): `POST /auth/mobile/login` and `/auth/mobile/register` return a bearer token. Store it only with `expo-secure-store` (`apps/mobile/src/auth/tokenStore.ts`).
+- **Revocation**: every token carries the account's session version (`updatedAt`). Role changes (`AccountService.setRoles`), deactivation (an empty role list) and `POST /auth/logout-all` invalidate existing sessions on their next request. Roles are reloaded from PostgreSQL on every request.
+- **Limits**: login is limited to 10 attempts per 15 minutes per IP and each account is locked for 15 minutes after 10 failed sign-ins (the per-account lock does not depend on IP, so it still holds when source addresses are rotated); registration is limited to 5 per hour per IP, and all other routes to `RATE_LIMIT_PER_MINUTE` per IP. Limits are in process memory (see the limitations section). Behind a reverse proxy, set `TRUST_PROXY=1` only if the proxy overwrites `X-Forwarded-For`; otherwise clients can forge it.
+- **JWT_SECRET is mandatory**. There is no fallback. Placeholder and short values are rejected at start-up.
+- **Logout** clears this browser's cookies. A token copied elsewhere remains valid until it expires (12 hours) unless `POST /auth/logout-all` is called. Per-session revocation needs a session table, planned for a later step.
+
+**Local development after this change:** set `JWT_SECRET` in `.env` before starting the API. Browsers accept `Secure` cookies on `http://localhost`. For plain-HTTP testing from another device on the LAN, set `COOKIE_SECURE=false`.
+
 ## Required software
 
 - Node.js 20.9+ (Node 22 LTS recommended), npm 10+.

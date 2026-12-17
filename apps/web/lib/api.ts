@@ -1,16 +1,18 @@
 import type { ApiError } from '@campuspass/shared';
 
-const TOKEN_KEY = 'campuspass_token';
+/**
+ * Session handling: the API issues an httpOnly session cookie, so JavaScript
+ * never sees the bearer token. Writes carry the double-submit CSRF token from
+ * the readable `cp_csrf` cookie in the X-CSRF-Token header.
+ */
+export const CSRF_COOKIE = 'cp_csrf';
+export const SESSION_EXPIRED_EVENT = 'campuspass:session-expired';
+const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
-export function getToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  return window.localStorage.getItem(TOKEN_KEY);
-}
-
-export function setToken(token: string | null): void {
-  if (typeof window === 'undefined') return;
-  if (token) window.localStorage.setItem(TOKEN_KEY, token);
-  else window.localStorage.removeItem(TOKEN_KEY);
+export function readCookie(name: string): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.split('; ').find((entry) => entry.startsWith(`${name}=`));
+  return match ? decodeURIComponent(match.slice(name.length + 1)) : null;
 }
 
 export class ApiRequestError extends Error {
@@ -33,25 +35,29 @@ function messageFrom(payload: ApiError | null, status: number): string {
   if (status === 403) return 'You do not have permission to do that.';
   if (status === 404) return 'The requested resource was not found.';
   if (status === 413) return 'That file is too large to upload.';
+  if (status === 429) return 'Too many attempts. Please wait a few minutes and try again.';
   return `Request failed (${status})`;
 }
 
 /**
  * Fetch wrapper for the CampusPass API. Relative `/api/...` paths are proxied
- * to the backend by next.config.mjs rewrites, so this works in development,
- * production and behind proxies alike.
+ * to the backend by next.config.mjs rewrites, so the browser stays same-origin
+ * and the session cookie is sent automatically.
  */
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   if (options.body && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
-  const token = getToken();
-  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const method = (options.method ?? 'GET').toUpperCase();
+  if (UNSAFE_METHODS.has(method)) {
+    const csrf = readCookie(CSRF_COOKIE);
+    if (csrf) headers.set('X-CSRF-Token', csrf);
+  }
 
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, { ...options, headers });
+    response = await fetch(`/api${path}`, { ...options, method, headers, credentials: 'same-origin' });
   } catch {
     throw new ApiRequestError('Cannot reach the CampusPass API. Is the backend running?', 0, null);
   }
@@ -69,7 +75,10 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   }
 
   if (!response.ok) {
-    if (response.status === 401 && token) setToken(null);
+    // An expired or revoked session on a protected call: let the auth provider drop the user.
+    if (response.status === 401 && !path.startsWith('/auth/') && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    }
     throw new ApiRequestError(messageFrom(payload, response.status), response.status, payload);
   }
   return payload as T;

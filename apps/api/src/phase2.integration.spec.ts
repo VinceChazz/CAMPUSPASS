@@ -1,7 +1,7 @@
-import { ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { registerUploads } from './uploads.setup';
+import { configureApp } from './app.setup';
 import * as request from 'supertest';
 import * as bcrypt from 'bcryptjs';
 import { AppModule } from './app.module';
@@ -55,7 +55,7 @@ describeIf('Phase 2 API integration', () => {
 
   async function login(email: string): Promise<string> {
     const response = await request(http)
-      .post('/auth/login')
+      .post('/auth/mobile/login')
       .send({ email, password: PASSWORD })
       .expect(201);
     return response.body.accessToken as string;
@@ -73,11 +73,9 @@ describeIf('Phase 2 API integration', () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = moduleRef.createNestApplication<NestExpressApplication>();
+    app = moduleRef.createNestApplication<NestExpressApplication>({ rawBody: true });
+    configureApp(app);
     registerUploads(app);
-    app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),
-    );
     await app.init();
     http = app.getHttpServer();
     prisma = app.get(PrismaService);
@@ -106,7 +104,7 @@ describeIf('Phase 2 API integration', () => {
 
     // Student registers through the public API.
     const register = await request(http)
-      .post('/auth/register')
+      .post('/auth/mobile/register')
       .send({ email: STUDENT_EMAIL, name: 'Integration Student', password: PASSWORD })
       .expect(201);
     studentToken = register.body.accessToken;
