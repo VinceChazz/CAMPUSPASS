@@ -55,6 +55,27 @@ describe('AuthService', () => {
       });
     });
 
+    it('ignores self-requested elevated roles and always creates a STUDENT account', async () => {
+      prisma.user.findUnique.mockResolvedValue(null);
+      prisma.user.create.mockImplementation(async ({ data }: any) => {
+        expect(data.roles).toEqual({ create: { role: 'STUDENT' } });
+        return {
+          id: 'u1',
+          email: data.email,
+          updatedAt: UPDATED_AT,
+          profile: { name: 'Student' },
+          roles: [{ role: 'STUDENT' }],
+        };
+      });
+
+      await expect(service.register({
+        email: 'student@example.edu',
+        name: 'Student',
+        password: 'CorrectHorse9!',
+        roles: ['ORGANIZER', 'ADMIN'],
+      } as any)).resolves.toMatchObject({ user: { roles: ['STUDENT'] } });
+    });
+
     it('rejects an email that already exists (pre-check) with 409', async () => {
       prisma.user.findUnique.mockResolvedValue(accountRecord('hash'));
       await expect(
@@ -161,6 +182,12 @@ describe('RolesGuard', () => {
 
   it('denies students access to administrator routes', () => {
     reflector.getAllAndOverride.mockReturnValue(['ADMIN']);
+    expect(() => guard.canActivate(context(['STUDENT']))).toThrow(expect.objectContaining({ status: 403 }));
+  });
+
+  it('does not allow organizers or students to access administrator routes', () => {
+    reflector.getAllAndOverride.mockReturnValue(['ADMIN']);
+    expect(() => guard.canActivate(context(['ORGANIZER']))).toThrow(expect.objectContaining({ status: 403 }));
     expect(() => guard.canActivate(context(['STUDENT']))).toThrow(expect.objectContaining({ status: 403 }));
   });
 
