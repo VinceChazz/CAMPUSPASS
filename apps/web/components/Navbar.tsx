@@ -4,9 +4,10 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../lib/auth';
+import { dashboardLinksForRoles } from '../lib/dashboard-routing';
 
 export default function Navbar() {
-  const { user, ready, logout, hasRole } = useAuth();
+  const { user, ready, logout } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -17,6 +18,7 @@ export default function Navbar() {
 
   const linkClass = (href: string) =>
     `nav-link${pathname === href || (href !== '/' && pathname.startsWith(href)) ? ' active' : ''}`;
+  const dashboardLinks = user ? dashboardLinksForRoles(user.roles) : [];
 
   const handleLogout = () => {
     logout();
@@ -43,12 +45,15 @@ export default function Navbar() {
         <nav className={`nav-links${open ? ' open' : ''}`}>
           <Link href="/" className={linkClass('/')}>Home</Link>
           <Link href="/events" className={linkClass('/events')}>Events</Link>
-          {ready && user && (
-            <Link href="/dashboard" className={linkClass('/dashboard')}>My Dashboard</Link>
-          )}
-          {ready && hasRole('ADMIN') && (
-            <Link href="/admin" className={linkClass('/admin')}>Admin</Link>
-          )}
+          {ready && dashboardLinks.map((dashboardLink) => (
+            <Link
+              key={dashboardLink.href}
+              href={dashboardLink.href}
+              className={linkClass(dashboardLink.href)}
+            >
+              {dashboardLink.label}
+            </Link>
+          ))}
         </nav>
 
         <div className="nav-actions">

@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import type { CategoryOption, EventDetail } from '@campuspass/shared';
-import { apiGet, apiPost, apiPatch } from '../../lib/api';
+import type { CategoryOption, EventAccess, EventDetail } from '@campuspass/shared';
+import type { EventManagementApi } from '../../lib/event-management';
+import { adminEventApi } from '../../lib/event-management';
 import {
   combineDateTime,
   formatDate,
@@ -35,6 +36,7 @@ interface FormState {
   maxCapacity: string;
   registrationOpens: string;
   registrationDeadline: string;
+  access: EventAccess;
   featured: boolean;
   cancellationPolicy: string;
   rules: string;
@@ -53,6 +55,24 @@ const newTicket = (): TicketDraft => ({
   salesEnd: '',
 });
 
+const ACCESS_OPTIONS: Array<{ value: EventAccess; title: string; description: string }> = [
+  {
+    value: 'INSTITUTION_ONLY',
+    title: 'Institution only',
+    description: 'Keep registration within your host institution’s community.',
+  },
+  {
+    value: 'EXTERNAL_ALLOWED',
+    title: 'External participants allowed',
+    description: 'Welcome your campus community and participants from other institutions.',
+  },
+  {
+    value: 'OPEN_TO_ALL',
+    title: 'Open to everyone',
+    description: 'Anyone can register, including people without an institutional affiliation.',
+  },
+];
+
 function initialState(initial?: EventDetail): FormState {
   const schedule = initial?.schedules?.[0];
   return {
@@ -69,6 +89,7 @@ function initialState(initial?: EventDetail): FormState {
     maxCapacity: initial ? String(initial.maxCapacity) : '',
     registrationOpens: toDateInput(initial?.registrationOpensAt),
     registrationDeadline: toDateInput(initial?.registrationDeadline),
+    access: initial?.access ?? 'INSTITUTION_ONLY',
     featured: initial?.featured ?? false,
     cancellationPolicy: initial?.cancellationPolicy ?? '',
     rules: initial?.rules ?? '',
@@ -154,11 +175,19 @@ interface Props {
   mode: 'create' | 'edit';
   initial?: EventDetail;
   categories: CategoryOption[];
+  eventApi?: EventManagementApi;
   onSaved: (message: string) => void;
   onError: (message: string) => void;
 }
 
-export default function EventForm({ mode, initial, categories, onSaved, onError }: Props) {
+export default function EventForm({
+  mode,
+  initial,
+  categories,
+  eventApi = adminEventApi,
+  onSaved,
+  onError,
+}: Props) {
   const [form, setForm] = useState<FormState>(() => initialState(initial));
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
@@ -211,6 +240,7 @@ export default function EventForm({ mode, initial, categories, onSaved, onError 
       registrationDeadline: form.registrationDeadline
         ? combineDateTime(form.registrationDeadline, '23:59')
         : undefined,
+      access: form.access,
       featured: form.featured,
       cancellationPolicy: form.cancellationPolicy.trim() || undefined,
       rules: form.rules.trim() || undefined,
@@ -241,11 +271,11 @@ export default function EventForm({ mode, initial, categories, onSaved, onError 
       let message: string;
 
       if (mode === 'create') {
-        const created = await apiPost<{ event: EventDetail }>('/admin/events', payload);
+        const created = await eventApi.create(payload);
         eventId = created.event.id;
         message = 'Event created as a draft';
       } else {
-        const updated = await apiPatch<{ event: EventDetail }>(`/admin/events/${initial!.id}`, payload);
+        const updated = await eventApi.update(initial!.id, payload);
         eventId = updated.event.id;
         message = 'Event updated';
       }
@@ -253,7 +283,7 @@ export default function EventForm({ mode, initial, categories, onSaved, onError 
       if (posterFile) {
         const body = new FormData();
         body.append('file', posterFile);
-        await apiPost<{ posterUrl: string }>(`/admin/events/${eventId}/poster`, body);
+        await eventApi.uploadPoster(eventId, body);
         message = mode === 'create' ? 'Event and poster created' : 'Event and poster updated';
       }
 
@@ -380,6 +410,38 @@ export default function EventForm({ mode, initial, categories, onSaved, onError 
             </label>
           </div>
         </div>
+      </div>
+
+      <div className="card card-pad">
+        <h2 style={{ fontSize: 18 }}>Registration access</h2>
+        <p className="muted small" style={{ marginTop: -4 }}>
+          Choose who this event is intended for. You can update this setting later.
+        </p>
+        <fieldset className="access-fieldset">
+          <legend>Who can register?</legend>
+          <div className="access-option-grid">
+            {ACCESS_OPTIONS.map((option) => (
+              <label
+                className={`access-option${form.access === option.value ? ' selected' : ''}`}
+                key={option.value}
+                htmlFor={`event-access-${option.value}`}
+              >
+                <input
+                  id={`event-access-${option.value}`}
+                  type="radio"
+                  name="event-access"
+                  value={option.value}
+                  checked={form.access === option.value}
+                  onChange={() => set('access', option.value)}
+                />
+                <span className="access-option-copy">
+                  <span className="access-option-title">{option.title}</span>
+                  <span className="access-option-description">{option.description}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
       </div>
 
       <div className="card card-pad">

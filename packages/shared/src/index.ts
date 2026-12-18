@@ -1,8 +1,10 @@
 /** Shared CampusPass contracts consumed by the web app, API and mobile app. */
 
-export type UserRole = 'STUDENT' | 'ADMIN' | 'STAFF';
+export type UserRole = 'STUDENT' | 'ADMIN' | 'ORGANIZER' | 'STAFF';
 
 export type EventStatus = 'DRAFT' | 'PUBLISHED' | 'CANCELLED' | 'COMPLETED';
+
+export type EventAccess = 'INSTITUTION_ONLY' | 'EXTERNAL_ALLOWED' | 'OPEN_TO_ALL';
 
 export type BookingStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'EXPIRED' | 'REFUNDED';
 
@@ -59,6 +61,7 @@ export interface EventListItem {
   title: string;
   excerpt: string;
   posterUrl: string | null;
+  access: EventAccess;
   status: EventStatus;
   featured: boolean;
   category: { id: string; name: string };

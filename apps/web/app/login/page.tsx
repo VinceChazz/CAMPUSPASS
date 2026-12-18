@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import React, { Suspense, useState } from 'react';
 import { useAuth } from '../../lib/auth';
+import { defaultDashboardPath } from '../../lib/dashboard-routing';
 import { safeRedirectPath } from '../../lib/redirect';
 
 function LoginForm() {
@@ -31,8 +32,7 @@ function LoginForm() {
       const user = await login(email.trim(), password);
       const next = searchParams.get('next');
       if (next) router.push(safeRedirectPath(next));
-      else if (user.roles.includes('ADMIN')) router.push('/admin');
-      else router.push('/dashboard');
+      else router.push(defaultDashboardPath(user.roles));
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Login failed');
     } finally {

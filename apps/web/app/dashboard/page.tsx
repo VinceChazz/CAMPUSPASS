@@ -11,13 +11,14 @@ import ConfirmDialog from '../../components/ConfirmDialog';
 import { useToast } from '../../components/Toast';
 import { apiGet, apiPatch } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { defaultDashboardPath } from '../../lib/dashboard-routing';
 import { formatDateTime, formatMoney } from '../../lib/format';
 
 type Tab = 'upcoming' | 'bookings' | 'tickets';
 
 export default function StudentDashboardPage() {
   const router = useRouter();
-  const { user, ready, logout, hasRole } = useAuth();
+  const { user, ready, logout } = useAuth();
   const { toast } = useToast();
 
   const [data, setData] = useState<StudentMe | null>(null);
@@ -49,12 +50,13 @@ export default function StudentDashboardPage() {
       router.replace('/login?next=/dashboard');
       return;
     }
-    if (!hasRole('STUDENT')) {
-      router.replace(hasRole('ADMIN') ? '/admin' : '/');
+    const dashboardPath = defaultDashboardPath(user.roles);
+    if (dashboardPath !== '/dashboard') {
+      router.replace(dashboardPath);
       return;
     }
     load();
-  }, [ready, user, hasRole, router, load]);
+  }, [ready, user, router, load]);
 
   if (!ready || !user || (loading && !data)) {
     return (

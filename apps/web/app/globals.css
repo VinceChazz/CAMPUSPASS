@@ -821,6 +821,76 @@ p {
   accent-color: var(--blue-600);
 }
 
+.access-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.access-fieldset legend {
+  color: var(--navy-800);
+  font-size: 13.5px;
+  font-weight: 700;
+  padding: 0;
+  margin-bottom: 10px;
+}
+
+.access-option-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.access-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 14px;
+  cursor: pointer;
+  background: #fff;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+.access-option:hover {
+  border-color: var(--blue-400);
+}
+
+.access-option.selected {
+  border-color: var(--blue-600);
+  background: var(--blue-50);
+  box-shadow: 0 0 0 2px rgba(35, 100, 245, 0.08);
+}
+
+.access-option input {
+  width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  flex: 0 0 auto;
+  accent-color: var(--blue-600);
+}
+
+.access-option-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.access-option-title {
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 750;
+  line-height: 1.35;
+}
+
+.access-option-description {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
 /* Ticket type editor */
 .ticket-editor {
   border: 1px solid var(--border);
@@ -1151,6 +1221,10 @@ table.data {
   min-width: 760px;
 }
 
+.organizer-events-table {
+  min-width: 1040px;
+}
+
 table.data th {
   text-align: left;
   background: #f8fafd;
@@ -1441,6 +1515,10 @@ table.data tr:hover td {
     grid-template-columns: 1fr;
   }
 
+  .access-option-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .admin-shell {
     grid-template-columns: 1fr;
   }
@@ -1514,6 +1592,10 @@ table.data tr:hover td {
 
   .form-grid .span-2 {
     grid-column: span 1;
+  }
+
+  .access-option-grid {
+    grid-template-columns: 1fr;
   }
 
   .footer-grid {
