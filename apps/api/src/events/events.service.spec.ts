@@ -91,6 +91,24 @@ describe('EventsService (public read model)', () => {
     expect(item.startsAt).toBe('2027-03-01T10:00:00.000Z');
   });
 
+  it('lists published events across access modes without viewer eligibility filters', async () => {
+    const accessModes = ['INSTITUTION_ONLY', 'EXTERNAL_ALLOWED', 'OPEN_TO_ALL'];
+    const events = accessModes.map((access, index) =>
+      makeEvent({ id: `event-${index}`, slug: `event-${index}`, access }),
+    );
+    prisma.$queryRawUnsafe.mockResolvedValue(events.map(({ id }) => ({ id })));
+    prisma.event.count.mockResolvedValue(events.length);
+    prisma.event.findMany.mockResolvedValue(events);
+
+    const result = await service.list(new ListEventsQueryDto());
+
+    expect(result.items.map((item) => item.access)).toEqual(accessModes);
+    expect(prisma.event.count.mock.calls[0][0].where).toEqual({ status: 'PUBLISHED' });
+    const [sql] = prisma.$queryRawUnsafe.mock.calls[0];
+    expect(sql).toContain('e."status" = $1');
+    expect(sql).not.toMatch(/access/i);
+  });
+
   it('flags free events where every ticket costs zero', async () => {
     const event = makeEvent({
       ticketTypes: [

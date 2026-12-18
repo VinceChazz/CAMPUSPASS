@@ -239,6 +239,19 @@ describe('AdminEventsService authorization and lifecycle', () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 
+  it('refuses to remove a ticket type that has sold tickets', async () => {
+    const { service, prisma } = makeService();
+    prisma.event.findUnique.mockResolvedValue(
+      makeEventRow({
+        ticketTypes: [{ id: 'tt-1', name: 'General', price: 100, capacity: 80, soldCount: 1 }],
+      }),
+    );
+
+    await expect(
+      service.update('id', { ticketTypes: [{ name: 'VIP', price: 200, quantity: 20 }] }, ACTOR),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
   it('rejects duplicate ticket names within one event', async () => {
     const { service, prisma } = makeService();
     prisma.event.findUnique.mockResolvedValue(makeEventRow());
