@@ -77,7 +77,7 @@ export class AdminEventsService {
     };
   }
 
-  async list(query: ListAdminEventsQueryDto): Promise<{
+  async list(query: ListAdminEventsQueryDto, organizerId?: string): Promise<{
     items: EventListItem[];
     page: number;
     pageSize: number;
@@ -87,6 +87,7 @@ export class AdminEventsService {
     const page = query.page ?? 1;
     const pageSize = Math.min(query.pageSize ?? 15, 50);
     const where: Prisma.EventWhereInput = {};
+    if (organizerId) where.organizerId = organizerId;
     if (query.status) where.status = query.status;
     if (query.category) {
       where.category = { name: { equals: query.category, mode: 'insensitive' } };
@@ -120,15 +121,16 @@ export class AdminEventsService {
     };
   }
 
-  async detail(id: string): Promise<{ event: EventDetail }> {
+  async detail(id: string, organizerId?: string): Promise<{ event: EventDetail }> {
     const event = await this.prisma.event.findUnique({ where: { id }, include: detailInclude });
     if (!event) throw new NotFoundException('Event not found');
+    if (organizerId && event.organizerId !== organizerId) throw new NotFoundException('Event not found');
     return { event: mapEventDetail(event) };
   }
 
   // ─────────────────────────────── Writes ────────────────────────────────
 
-  async create(dto: CreateEventDto, actorId: string): Promise<{ event: EventDetail }> {
+  async create(dto: CreateEventDto, actorId: string, organizerId?: string): Promise<{ event: EventDetail }> {
     this.validateTicketInputs(dto.ticketTypes);
     this.validateEventDates({
       startsAt: dto.startsAt,
@@ -160,6 +162,8 @@ export class AdminEventsService {
           title: dto.title.trim(),
           description: dto.description.trim(),
           status: 'DRAFT',
+          organizerId: organizerId ?? null,
+          access: dto.access ?? 'INSTITUTION_ONLY',
           categoryId: category.id,
           venueId: venueRow.id,
           maxCapacity: dto.maxCapacity,
@@ -201,12 +205,13 @@ export class AdminEventsService {
     return this.detail(event.id);
   }
 
-  async update(id: string, dto: UpdateEventDto, actorId: string): Promise<{ event: EventDetail }> {
+  async update(id: string, dto: UpdateEventDto, actorId: string, organizerId?: string): Promise<{ event: EventDetail }> {
     const existing = await this.prisma.event.findUnique({
       where: { id },
       include: { schedules: { orderBy: { startsAt: 'asc' as const } }, ticketTypes: true },
     });
     if (!existing) throw new NotFoundException('Event not found');
+    if (organizerId && existing.organizerId !== organizerId) throw new NotFoundException('Event not found');
     if (existing.status === 'CANCELLED') {
       throw new ConflictException('Cancelled events cannot be edited');
     }
@@ -256,6 +261,7 @@ export class AdminEventsService {
           ...(dto.description !== undefined && { description: dto.description.trim() }),
           ...(dto.maxCapacity !== undefined && { maxCapacity: dto.maxCapacity }),
           ...(dto.featured !== undefined && { featured: dto.featured }),
+          ...(dto.access !== undefined && { access: dto.access }),
           ...(dto.registrationOpensAt !== undefined && {
             registrationOpensAt: dto.registrationOpensAt
               ? new Date(dto.registrationOpensAt)
@@ -306,8 +312,8 @@ export class AdminEventsService {
     return this.detail(updated.id);
   }
 
-  async publish(id: string, actorId: string): Promise<{ event: EventDetail }> {
-    const event = await this.requireEvent(id, { schedules: true, ticketTypes: true });
+  async publish(id: string, actorId: string, organizerId?: string): Promise<{ event: EventDetail }> {
+    const event = await this.requireEvent(id, { schedules: true, ticketTypes: true }, organizerId);
     if (event.status === 'CANCELLED') {
       throw new ConflictException('Cancelled events cannot be published');
     }
@@ -319,8 +325,8 @@ export class AdminEventsService {
     return this.detail(id);
   }
 
-  async unpublish(id: string, actorId: string): Promise<{ event: EventDetail }> {
-    const event = await this.requireEvent(id);
+  async unpublish(id: string, actorId: string, organizerId?: string): Promise<{ event: EventDetail }> {
+    const event = await this.requireEvent(id, undefined, organizerId);
     if (event.status === 'PUBLISHED') {
       await this.prisma.event.update({ where: { id }, data: { status: 'DRAFT' } });
       await this.audit(actorId, 'EVENT_UNPUBLISH', id, { title: event.title });
@@ -328,8 +334,8 @@ export class AdminEventsService {
     return this.detail(id);
   }
 
-  async cancel(id: string, actorId: string): Promise<{ event: EventDetail }> {
-    const event = await this.requireEvent(id);
+  async cancel(id: string, actorId: string, organizerId?: string): Promise<{ event: EventDetail }> {
+    const event = await this.requireEvent(id, undefined, organizerId);
     if (event.status !== 'CANCELLED') {
       await this.prisma.event.update({ where: { id }, data: { status: 'CANCELLED' } });
       await this.audit(actorId, 'EVENT_CANCEL', id, { title: event.title });
@@ -337,8 +343,12 @@ export class AdminEventsService {
     return this.detail(id);
   }
 
-  async remove(id: string, actorId: string): Promise<{ id: string; deleted: boolean }> {
-    const event = await this.requireEvent(id, { _count: { select: { bookings: true, tickets: true } } });
+  async remove(id: string, actorId: string, organizerId?: string): Promise<{ id: string; deleted: boolean }> {
+    const event = await this.requireEvent(
+      id,
+      { _count: { select: { bookings: true, tickets: true } } },
+      organizerId,
+    );
     if (event.status !== 'DRAFT') {
       throw new ConflictException('Only draft events can be deleted');
     }
@@ -362,8 +372,12 @@ export class AdminEventsService {
 
   // ─────────────────────────────── Poster ────────────────────────────────
 
-  async setPoster(id: string, file: { buffer: Buffer; mimetype: string }): Promise<{ posterUrl: string }> {
-    const event = await this.requireEvent(id);
+  async setPoster(
+    id: string,
+    file: { buffer: Buffer; mimetype: string },
+    organizerId?: string,
+  ): Promise<{ posterUrl: string }> {
+    const event = await this.requireEvent(id, undefined, organizerId);
     const stored = await this.storage.save(file);
     if (event.posterUrl) {
       await this.storage.removeByUrl(event.posterUrl).catch(() => undefined);
@@ -372,8 +386,8 @@ export class AdminEventsService {
     return { posterUrl: stored.url };
   }
 
-  async removePoster(id: string, actorId: string): Promise<{ posterUrl: null }> {
-    const event = await this.requireEvent(id);
+  async removePoster(id: string, actorId: string, organizerId?: string): Promise<{ posterUrl: null }> {
+    const event = await this.requireEvent(id, undefined, organizerId);
     if (event.posterUrl) {
       await this.storage.removeByUrl(event.posterUrl).catch(() => undefined);
       await this.prisma.event.update({ where: { id }, data: { posterUrl: null } });
@@ -387,12 +401,14 @@ export class AdminEventsService {
   private async requireEvent<T extends Prisma.EventInclude>(
     id: string,
     include?: T,
+    organizerId?: string,
   ): Promise<Prisma.EventGetPayload<{ include: T }>> {
     const event = await this.prisma.event.findUnique({
       where: { id },
       ...(include ? { include } : {}),
     });
     if (!event) throw new NotFoundException('Event not found');
+    if (organizerId && event.organizerId !== organizerId) throw new NotFoundException('Event not found');
     return event as Prisma.EventGetPayload<{ include: T }>;
   }
 

@@ -51,6 +51,7 @@ export interface EventListItem {
   slug: string;
   title: string;
   excerpt: string;
+  access: string;
   posterUrl: string | null;
   status: string;
   featured: boolean;
@@ -122,6 +123,7 @@ export function mapEventListItem(event: EventListRow): EventListItem {
     slug: event.slug,
     title: event.title,
     excerpt: excerpt(event.description),
+    access: event.access,
     posterUrl: event.posterUrl,
     status: event.status,
     featured: event.featured,

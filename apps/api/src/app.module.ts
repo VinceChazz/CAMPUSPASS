@@ -6,6 +6,7 @@ import { AuthModule } from './auth/auth.module';
 import { CsrfGuard } from './auth/csrf.guard';
 import { EventsModule } from './events/events.module';
 import { AdminModule } from './admin/admin.module';
+import { OrganizerModule } from './organizer/organizer.module';
 import { StudentsModule } from './students/students.module';
 import { StorageModule } from './storage/storage.module';
 import { PrismaModule } from './prisma/prisma.module';
@@ -19,6 +20,7 @@ import { HealthController } from './health.controller';
     AuthModule,
     EventsModule,
     AdminModule,
+    OrganizerModule,
     StudentsModule,
   ],
   controllers: [HealthController],

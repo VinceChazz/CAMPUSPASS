@@ -13,6 +13,7 @@ function makeEvent(overrides: Record<string, unknown> = {}) {
     posterUrl: null,
     bannerUrl: null,
     status: 'PUBLISHED',
+    access: 'INSTITUTION_ONLY',
     featured: false,
     maxCapacity: 500,
     registrationOpensAt: null,
@@ -82,6 +83,7 @@ describe('EventsService (public read model)', () => {
     const result = await service.list(new ListEventsQueryDto());
     expect(result.total).toBe(1);
     const [item] = result.items;
+    expect(item.access).toBe('INSTITUTION_ONLY');
     expect(item.priceFrom).toBe(200);
     expect(item.isFree).toBe(false);
     expect(item.ticketsRemaining).toBe(450);

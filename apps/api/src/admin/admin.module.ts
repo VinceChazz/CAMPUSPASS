@@ -8,5 +8,6 @@ import { AuthModule } from '../auth/auth.module';
   imports: [AuthModule],
   controllers: [AdminEventsController, AdminAccountsController],
   providers: [AdminEventsService],
+  exports: [AdminEventsService],
 })
 export class AdminModule {}

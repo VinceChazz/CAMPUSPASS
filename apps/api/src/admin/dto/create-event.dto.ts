@@ -1,9 +1,11 @@
 import { Type } from 'class-transformer';
+import { EventAccess } from '@prisma/client';
 import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
   IsDateString,
+  IsEnum,
   IsInt,
   IsNumber,
   IsOptional,
@@ -99,6 +101,10 @@ export class CreateEventDto {
   @IsOptional()
   @IsBoolean()
   featured?: boolean;
+
+  @IsOptional()
+  @IsEnum(EventAccess)
+  access?: EventAccess;
 
   @IsOptional()
   @IsString()

@@ -38,6 +38,22 @@ describe('CreateEventDto validation', () => {
     expect(await validateEvent()).toHaveLength(0);
   });
 
+  it('accepts valid event access values', async () => {
+    expect(await validateEvent({ access: 'INSTITUTION_ONLY' })).toHaveLength(0);
+    expect(await validateEvent({ access: 'EXTERNAL_ALLOWED' })).toHaveLength(0);
+    expect(await validateEvent({ access: 'OPEN_TO_ALL' })).toHaveLength(0);
+  });
+
+  it('rejects invalid event access values and organizerId spoofing', async () => {
+    expect(await validateEvent({ access: 'PRIVATE' }).then((errors) => errors.length)).toBeGreaterThan(0);
+    const dto = plainToInstance(CreateEventDto, {
+      ...validEvent,
+      organizerId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+    });
+    const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+    expect(errors.map((error) => error.property)).toContain('organizerId');
+  });
+
   it('rejects a negative event capacity', async () => {
     const errors = await validateEvent({ maxCapacity: -5 });
     expect(errors.length).toBeGreaterThan(0);

@@ -12,6 +12,8 @@ function makeEventRow(overrides: Record<string, unknown> = {}) {
     posterUrl: null,
     bannerUrl: null,
     status: 'DRAFT',
+    organizerId: 'organizer-1',
+    access: 'INSTITUTION_ONLY',
     featured: false,
     maxCapacity: 100,
     registrationOpensAt: null,
@@ -44,6 +46,7 @@ function makeService() {
     event: {
       findUnique: jest.fn(),
       findFirst: jest.fn(),
+      findMany: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
       count: jest.fn(),
@@ -58,6 +61,90 @@ function makeService() {
 }
 
 describe('AdminEventsService authorization and lifecycle', () => {
+  it('assigns the authenticated organizer on creation and defaults access', async () => {
+    const { service, prisma, tx } = makeService();
+    tx.eventCategory.upsert.mockResolvedValue({ id: 'cat-1', name: 'Workshops' });
+    tx.venue.findFirst.mockResolvedValue({ id: 'ven-1', name: 'Hall', address: null });
+    tx.event.create.mockResolvedValue({
+      id: '11111111-1111-4111-8111-111111111111',
+      title: 'Organizer Event',
+      status: 'DRAFT',
+    });
+    prisma.event.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue(makeEventRow({ organizerId: ACTOR }));
+
+    await service.create(
+      {
+        title: 'Organizer Event',
+        description: 'A sufficiently detailed description for an organizer event.',
+        categoryName: 'Workshops',
+        venue: 'Hall',
+        startsAt: '2027-05-01T10:00:00.000Z',
+        endsAt: '2027-05-01T13:00:00.000Z',
+        maxCapacity: 100,
+        ticketTypes: [{ name: 'General', price: 0, quantity: 100 }],
+      },
+      ACTOR,
+      ACTOR,
+    );
+
+    expect(tx.event.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        organizerId: ACTOR,
+        access: 'INSTITUTION_ONLY',
+      }),
+    }));
+  });
+
+  it('lists only an organizer own events and supports detail ownership', async () => {
+    const { service, prisma } = makeService();
+    prisma.event.count.mockResolvedValue(1);
+    prisma.event.findMany.mockResolvedValue([makeEventRow({ organizerId: ACTOR })]);
+    prisma.event.findUnique.mockResolvedValue(makeEventRow({ organizerId: ACTOR }));
+
+    await service.list({} as any, ACTOR);
+    expect(prisma.event.count).toHaveBeenCalledWith({ where: { organizerId: ACTOR } });
+    await expect(service.detail('11111111-1111-4111-8111-111111111111', ACTOR)).resolves.toBeDefined();
+  });
+
+  it('allows an organizer to update an owned event', async () => {
+    const { service, prisma, tx } = makeService();
+    prisma.event.findUnique.mockResolvedValue(makeEventRow({ organizerId: ACTOR }));
+    tx.event.update.mockResolvedValue(makeEventRow({ organizerId: ACTOR, access: 'OPEN_TO_ALL' }));
+    await expect(
+      service.update('11111111-1111-4111-8111-111111111111', { access: 'OPEN_TO_ALL' } as any, ACTOR, ACTOR),
+    ).resolves.toBeDefined();
+  });
+
+  it('returns 404 for organizer operations on another organizer event', async () => {
+    const { service, prisma, storage } = makeService();
+    const otherEvent = makeEventRow({ organizerId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' });
+    prisma.event.findUnique.mockResolvedValue(otherEvent);
+
+    await expect(
+      service.update('11111111-1111-4111-8111-111111111111', { title: 'Hijack' }, ACTOR, ACTOR),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(service.publish('id', ACTOR, ACTOR)).rejects.toMatchObject({ status: 404 });
+    await expect(service.cancel('id', ACTOR, ACTOR)).rejects.toMatchObject({ status: 404 });
+    await expect(service.remove('id', ACTOR, ACTOR)).rejects.toMatchObject({ status: 404 });
+    await expect(
+      service.setPoster('id', { buffer: Buffer.from('png'), mimetype: 'image/png' }, ACTOR),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(service.removePoster('id', ACTOR, ACTOR)).rejects.toMatchObject({ status: 404 });
+    expect(storage.save).not.toHaveBeenCalled();
+  });
+
+  it('keeps global admin event operations enabled for ownerless events', async () => {
+    const { service, prisma } = makeService();
+    prisma.event.findUnique.mockResolvedValue(makeEventRow({ organizerId: null }));
+    prisma.event.update.mockResolvedValue({});
+
+    await expect(service.detail('11111111-1111-4111-8111-111111111111')).resolves.toBeDefined();
+    await expect(
+      service.publish('11111111-1111-4111-8111-111111111111', ACTOR),
+    ).resolves.toBeDefined();
+  });
   it('throws 404 for unknown events on every mutation', async () => {
     const { service, prisma } = makeService();
     prisma.event.findUnique.mockResolvedValue(null);
