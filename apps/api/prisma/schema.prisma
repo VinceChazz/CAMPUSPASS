@@ -11,14 +11,23 @@ datasource db {
 enum Role {
   STUDENT
   ADMIN
+  ORGANIZER
   STAFF
 }
+
 enum EventStatus {
   DRAFT
   PUBLISHED
   CANCELLED
   COMPLETED
 }
+
+enum EventAccess {
+  INSTITUTION_ONLY
+  EXTERNAL_ALLOWED
+  OPEN_TO_ALL
+}
+
 enum BookingStatus {
   PENDING
   CONFIRMED
@@ -26,6 +35,7 @@ enum BookingStatus {
   EXPIRED
   REFUNDED
 }
+
 enum TicketStatus {
   CONFIRMED
   USED
@@ -33,6 +43,7 @@ enum TicketStatus {
   REFUNDED
   EXPIRED
 }
+
 enum PaymentStatus {
   CREATED
   PENDING
@@ -40,6 +51,7 @@ enum PaymentStatus {
   FAILED
   REFUNDED
 }
+
 enum ScanResult {
   VALID
   INVALID
@@ -50,19 +62,21 @@ enum ScanResult {
 }
 
 model User {
-  id           String       @id @default(uuid()) @db.Uuid
-  email        String       @unique
-  passwordHash String
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
-  profile      UserProfile?
-  roles        UserRole[]
-  bookings     Booking[]
-  scanRecords  ScanRecord[]
-  notifications Notification[]
-  auditLogs    AuditLog[]
-  staffAccount StaffAccount?
+  id              String         @id @default(uuid()) @db.Uuid
+  email           String         @unique
+  passwordHash    String
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  profile         UserProfile?
+  roles           UserRole[]
+  bookings        Booking[]
+  scanRecords     ScanRecord[]
+  notifications   Notification[]
+  auditLogs       AuditLog[]
+  staffAccount    StaffAccount?
+  organizerEvents Event[]        @relation("EventOrganizer")
 }
+
 model UserProfile {
   id        String   @id @default(uuid()) @db.Uuid
   userId    String   @unique @db.Uuid
@@ -71,158 +85,183 @@ model UserProfile {
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
+
 model UserRole {
   userId String @db.Uuid
   role   Role
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@id([userId, role])
   @@index([role])
 }
+
 model EventCategory {
   id     String  @id @default(uuid()) @db.Uuid
   name   String  @unique
   events Event[]
 }
+
 model Venue {
-  id        String  @id @default(uuid()) @db.Uuid
-  name      String
-  address   String?
-  capacity  Int?
-  events    Event[]
+  id       String  @id @default(uuid()) @db.Uuid
+  name     String
+  address  String?
+  capacity Int?
+  events   Event[]
 }
+
 model Event {
-  id                   String       @id @default(uuid()) @db.Uuid
-  slug                 String       @unique
+  id                   String          @id @default(uuid()) @db.Uuid
+  slug                 String          @unique
   title                String
-  description          String       @db.Text
+  description          String          @db.Text
   posterUrl            String?
   bannerUrl            String?
-  status               EventStatus  @default(DRAFT)
-  categoryId           String       @db.Uuid
-  venueId              String       @db.Uuid
-  maxCapacity          Int          @default(0)
-  featured             Boolean      @default(false)
+  status               EventStatus     @default(DRAFT)
+  organizerId          String?         @db.Uuid
+  access               EventAccess     @default(INSTITUTION_ONLY)
+  organizer            User?           @relation("EventOrganizer", fields: [organizerId], references: [id], onDelete: SetNull)
+  categoryId           String          @db.Uuid
+  venueId              String          @db.Uuid
+  maxCapacity          Int             @default(0)
+  featured             Boolean         @default(false)
   registrationOpensAt  DateTime?
   registrationDeadline DateTime?
-  cancellationPolicy   String?      @db.Text
-  rules                String?      @db.Text
-  createdAt            DateTime     @default(now())
-  updatedAt            DateTime     @updatedAt
-  category             EventCategory @relation(fields: [categoryId], references: [id])
-  venue                Venue        @relation(fields: [venueId], references: [id])
+  cancellationPolicy   String?         @db.Text
+  rules                String?         @db.Text
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+  category             EventCategory   @relation(fields: [categoryId], references: [id])
+  venue                Venue           @relation(fields: [venueId], references: [id])
   schedules            EventSchedule[]
   ticketTypes          TicketType[]
   bookings             Booking[]
   tickets              Ticket[]
   scanRecords          ScanRecord[]
+
   @@index([status, registrationDeadline])
   @@index([status, featured])
   @@index([categoryId])
   @@index([venueId])
+  @@index([organizerId])
 }
+
 model EventSchedule {
-  id        String   @id @default(uuid()) @db.Uuid
-  eventId   String   @db.Uuid
-  startsAt  DateTime
-  endsAt    DateTime
-  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  id       String   @id @default(uuid()) @db.Uuid
+  eventId  String   @db.Uuid
+  startsAt DateTime
+  endsAt   DateTime
+  event    Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
   @@index([eventId, startsAt])
   @@index([startsAt])
 }
+
 model TicketType {
-  id            String    @id @default(uuid()) @db.Uuid
-  eventId       String    @db.Uuid
+  id            String            @id @default(uuid()) @db.Uuid
+  eventId       String            @db.Uuid
   name          String
   description   String?
-  price         Decimal   @db.Decimal(10, 2)
+  price         Decimal           @db.Decimal(10, 2)
   capacity      Int
-  soldCount     Int       @default(0)
+  soldCount     Int               @default(0)
   salesStartsAt DateTime?
   salesEndsAt   DateTime?
-  createdAt     DateTime  @default(now())
-  event         Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  createdAt     DateTime          @default(now())
+  event         Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
   attendees     BookingAttendee[]
   tickets       Ticket[]
+
   @@unique([eventId, name])
   @@index([eventId])
 }
+
 model Booking {
-  id             String        @id @default(uuid()) @db.Uuid
-  reference      String        @unique
-  userId         String        @db.Uuid
-  eventId        String        @db.Uuid
-  status         BookingStatus @default(PENDING)
-  subtotal       Decimal       @db.Decimal(10, 2)
-  fees           Decimal       @default(0) @db.Decimal(10, 2)
-  expiresAt      DateTime?
-  createdAt      DateTime      @default(now())
-  confirmedAt    DateTime?
-  user           User          @relation(fields: [userId], references: [id])
-  event          Event         @relation(fields: [eventId], references: [id])
-  attendees      BookingAttendee[]
-  tickets        Ticket[]
-  payments       Payment[]
-  refunds        Refund[]
+  id          String            @id @default(uuid()) @db.Uuid
+  reference   String            @unique
+  userId      String            @db.Uuid
+  eventId     String            @db.Uuid
+  status      BookingStatus     @default(PENDING)
+  subtotal    Decimal           @db.Decimal(10, 2)
+  fees        Decimal           @default(0) @db.Decimal(10, 2)
+  expiresAt   DateTime?
+  createdAt   DateTime          @default(now())
+  confirmedAt DateTime?
+  user        User              @relation(fields: [userId], references: [id])
+  event       Event             @relation(fields: [eventId], references: [id])
+  attendees   BookingAttendee[]
+  tickets     Ticket[]
+  payments    Payment[]
+  refunds     Refund[]
+
   @@index([userId, createdAt])
   @@index([eventId, status])
   @@index([status, expiresAt])
 }
+
 model BookingAttendee {
-  id           String   @id @default(uuid()) @db.Uuid
-  bookingId    String   @db.Uuid
-  ticketTypeId String   @db.Uuid
+  id           String     @id @default(uuid()) @db.Uuid
+  bookingId    String     @db.Uuid
+  ticketTypeId String     @db.Uuid
   name         String
   email        String?
-  booking      Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  booking      Booking    @relation(fields: [bookingId], references: [id], onDelete: Cascade)
   ticketType   TicketType @relation(fields: [ticketTypeId], references: [id])
   ticket       Ticket?
+
   @@index([bookingId])
 }
+
 model Ticket {
-  id             String       @id @default(uuid()) @db.Uuid
-  ticketNumber   String       @unique
-  tokenHash      String       @unique
-  attendeeId     String       @unique @db.Uuid
-  bookingId      String       @db.Uuid
-  eventId        String       @db.Uuid
-  ticketTypeId   String       @db.Uuid
-  status         TicketStatus @default(CONFIRMED)
-  usedAt         DateTime?
-  createdAt      DateTime     @default(now())
-  attendee       BookingAttendee @relation(fields: [attendeeId], references: [id])
-  booking        Booking      @relation(fields: [bookingId], references: [id])
-  event          Event        @relation(fields: [eventId], references: [id])
-  ticketType     TicketType   @relation(fields: [ticketTypeId], references: [id])
-  scanRecords    ScanRecord[]
+  id           String          @id @default(uuid()) @db.Uuid
+  ticketNumber String          @unique
+  tokenHash    String          @unique
+  attendeeId   String          @unique @db.Uuid
+  bookingId    String          @db.Uuid
+  eventId      String          @db.Uuid
+  ticketTypeId String          @db.Uuid
+  status       TicketStatus    @default(CONFIRMED)
+  usedAt       DateTime?
+  createdAt    DateTime        @default(now())
+  attendee     BookingAttendee @relation(fields: [attendeeId], references: [id])
+  booking      Booking         @relation(fields: [bookingId], references: [id])
+  event        Event           @relation(fields: [eventId], references: [id])
+  ticketType   TicketType      @relation(fields: [ticketTypeId], references: [id])
+  scanRecords  ScanRecord[]
+
   @@index([eventId, status])
   @@index([bookingId])
 }
+
 model Payment {
-  id                    String        @id @default(uuid()) @db.Uuid
-  bookingId             String        @db.Uuid
-  provider              String        @default("razorpay")
-  providerOrderId       String?       @unique
-  providerPaymentId     String?       @unique
-  amount                Decimal       @db.Decimal(10, 2)
-  status                PaymentStatus @default(CREATED)
-  createdAt             DateTime      @default(now())
-  updatedAt             DateTime      @updatedAt
-  booking               Booking       @relation(fields: [bookingId], references: [id])
-  refunds               Refund[]
+  id                String        @id @default(uuid()) @db.Uuid
+  bookingId         String        @db.Uuid
+  provider          String        @default("razorpay")
+  providerOrderId   String?       @unique
+  providerPaymentId String?       @unique
+  amount            Decimal       @db.Decimal(10, 2)
+  status            PaymentStatus @default(CREATED)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  booking           Booking       @relation(fields: [bookingId], references: [id])
+  refunds           Refund[]
+
   @@index([bookingId, status])
 }
+
 model Refund {
-  id                String   @id @default(uuid()) @db.Uuid
-  bookingId         String   @db.Uuid
-  paymentId         String   @db.Uuid
-  amount            Decimal  @db.Decimal(10, 2)
-  reason            String?
-  providerRefundId  String?  @unique
-  createdAt         DateTime @default(now())
-  booking           Booking  @relation(fields: [bookingId], references: [id])
-  payment           Payment  @relation(fields: [paymentId], references: [id])
+  id               String   @id @default(uuid()) @db.Uuid
+  bookingId        String   @db.Uuid
+  paymentId        String   @db.Uuid
+  amount           Decimal  @db.Decimal(10, 2)
+  reason           String?
+  providerRefundId String?  @unique
+  createdAt        DateTime @default(now())
+  booking          Booking  @relation(fields: [bookingId], references: [id])
+  payment          Payment  @relation(fields: [paymentId], references: [id])
+
   @@index([bookingId])
 }
+
 model StaffAccount {
   id        String   @id @default(uuid()) @db.Uuid
   userId    String   @unique @db.Uuid
@@ -230,31 +269,36 @@ model StaffAccount {
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
+
 model ScanRecord {
-  id         String     @id @default(uuid()) @db.Uuid
-  ticketId   String?    @db.Uuid
-  eventId    String     @db.Uuid
-  staffId    String     @db.Uuid
-  result     ScanResult
-  gate       String?
-  scannedAt  DateTime   @default(now())
-  detail     String?
-  ticket     Ticket?    @relation(fields: [ticketId], references: [id])
-  event      Event      @relation(fields: [eventId], references: [id])
-  staff      User       @relation(fields: [staffId], references: [id])
+  id        String     @id @default(uuid()) @db.Uuid
+  ticketId  String?    @db.Uuid
+  eventId   String     @db.Uuid
+  staffId   String     @db.Uuid
+  result    ScanResult
+  gate      String?
+  scannedAt DateTime   @default(now())
+  detail    String?
+  ticket    Ticket?    @relation(fields: [ticketId], references: [id])
+  event     Event      @relation(fields: [eventId], references: [id])
+  staff     User       @relation(fields: [staffId], references: [id])
+
   @@index([eventId, scannedAt])
   @@index([ticketId, scannedAt])
 }
+
 model Notification {
-  id        String   @id @default(uuid()) @db.Uuid
-  userId    String   @db.Uuid
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
   title     String
-  body      String   @db.Text
+  body      String    @db.Text
   readAt    DateTime?
-  createdAt DateTime @default(now())
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([userId, createdAt])
 }
+
 model AuditLog {
   id         String   @id @default(uuid()) @db.Uuid
   actorId    String?  @db.Uuid
@@ -264,5 +308,6 @@ model AuditLog {
   metadata   Json?
   createdAt  DateTime @default(now())
   actor      User?    @relation(fields: [actorId], references: [id])
+
   @@index([entityType, entityId, createdAt])
 }
