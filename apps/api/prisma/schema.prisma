@@ -26,8 +26,10 @@ enum MembershipStatus {
   PENDING
   VERIFIED
   REJECTED
-  REVOKED
+  REVOKED // Legacy historical state; new decisions use SUSPENDED or DEACTIVATED.
   EXPIRED
+  SUSPENDED
+  DEACTIVATED
 }
 
 enum MembershipEvidenceType {
@@ -108,15 +110,34 @@ model Institution {
   createdAt       DateTime                @default(now())
   updatedAt       DateTime                @updatedAt
   memberships     InstitutionMembership[]
+  departments     Department[]
   events          Event[]
 
   @@index([active])
+}
+
+model Department {
+  id            String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  institutionId String                  @db.Uuid
+  code          String
+  name          String
+  description   String?                 @db.Text
+  active        Boolean                 @default(true)
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @updatedAt
+  institution   Institution             @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+  memberships  InstitutionMembership[]
+
+  @@unique([institutionId, code])
+  @@unique([id, institutionId])
+  @@index([institutionId, active])
 }
 
 model InstitutionMembership {
   id                String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId            String                  @db.Uuid
   institutionId     String                  @db.Uuid
+  departmentId      String?                 @db.Uuid
   status            MembershipStatus        @default(PENDING)
   evidenceType      MembershipEvidenceType?
   evidenceReference String?
@@ -133,12 +154,14 @@ model InstitutionMembership {
   updatedAt         DateTime                @updatedAt
   user              User                    @relation("MembershipUser", fields: [userId], references: [id], onDelete: Restrict)
   institution       Institution             @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+  department        Department?             @relation(fields: [departmentId, institutionId], references: [id, institutionId], onDelete: Restrict)
   verifiedBy        User?                   @relation("MembershipVerifiedBy", fields: [verifiedById], references: [id], onDelete: Restrict)
   rejectedBy        User?                   @relation("MembershipRejectedBy", fields: [rejectedById], references: [id], onDelete: Restrict)
   revokedBy         User?                   @relation("MembershipRevokedBy", fields: [revokedById], references: [id], onDelete: Restrict)
 
   @@index([userId, institutionId, status])
   @@index([institutionId, status])
+  @@index([departmentId])
   @@index([expiresAt])
   @@index([verifiedById])
   @@index([rejectedById])
