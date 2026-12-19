@@ -310,7 +310,7 @@ export class InstitutionAdminService {
       const changed = await tx.institutionMembership.updateMany({
         where: { id, status: { in: ['PENDING', 'VERIFIED'] }, isCurrent: true },
         data: {
-          status: 'REVOKED',
+          status: decision === 'SUSPEND' ? 'SUSPENDED' : 'DEACTIVATED',
           isCurrent: false,
           revokedAt: new Date(),
           revokedById: actorId,

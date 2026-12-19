@@ -142,9 +142,40 @@ describeIf('Phase 3 Stage 2A administration API (PostgreSQL)', () => {
     await request(http).post(`/admin/institutions/${institutionId}/departments`)
       .set('Authorization', `Bearer ${adminToken}`).send({ code: 'bad code!', name: 'Invalid code' }).expect(400);
 
+    // Exercise the database constraint directly, bypassing API uppercase normalization.
+    await expect(prisma.department.create({
+      data: { institutionId, code: 'cse', name: 'Lowercase database write' },
+    })).rejects.toBeTruthy();
+    await expect(prisma.department.create({
+      data: { institutionId, code: 'CSE', name: 'Duplicate database write' },
+    })).rejects.toBeTruthy();
+
     const other = await request(http).post(`/admin/institutions/${otherInstitutionId}/departments`)
       .set('Authorization', `Bearer ${adminToken}`).send({ code: 'CSE', name: 'Other CSE' }).expect(201);
     otherDepartmentId = other.body.department.id;
+
+    // Database-level composite FK must reject a valid department UUID paired with
+    // a different membership institution, even when bypassing the API service.
+    let mismatchError: unknown;
+    let mismatchedMembership: { id: string } | null = null;
+    try {
+      mismatchedMembership = await prisma.institutionMembership.create({
+        data: {
+          userId: studentId,
+          institutionId,
+          departmentId: otherDepartmentId,
+          status: 'PENDING',
+          isCurrent: true,
+        },
+        select: { id: true },
+      });
+    } catch (error) {
+      mismatchError = error;
+    }
+    if (mismatchedMembership) membershipIds.push(mismatchedMembership.id);
+    expect(mismatchedMembership).toBeNull();
+    expect(mismatchError).toMatchObject({ code: 'P2003' });
+
     const list = await request(http).get(`/admin/institutions/${institutionId}/departments`)
       .set('Authorization', `Bearer ${adminToken}`).expect(200);
     expect(list.body.items.map((item: any) => item.id)).toContain(departmentId);
@@ -160,7 +191,7 @@ describeIf('Phase 3 Stage 2A administration API (PostgreSQL)', () => {
       .set('Authorization', `Bearer ${adminToken}`).expect(200);
   });
 
-  it('creates, filters, approves, rejects, suspends memberships and preserves decision history', async () => {
+  it('creates, filters, approves, rejects, suspends and deactivates memberships while preserving decision history', async () => {
     const mismatch = await request(http).post('/admin/memberships')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ userId: studentId, institutionId, departmentId: otherDepartmentId }).expect(404);
@@ -200,7 +231,20 @@ describeIf('Phase 3 Stage 2A administration API (PostgreSQL)', () => {
 
     const suspended = await request(http).patch(`/admin/memberships/${membershipId}/suspend`)
       .set('Authorization', `Bearer ${adminToken}`).send({ reason: 'Temporary verification review' }).expect(200);
-    expect(suspended.body.membership).toMatchObject({ status: 'REVOKED', revokedById: adminId, isCurrent: false });
+    expect(suspended.body.membership).toMatchObject({ status: 'SUSPENDED', revokedById: adminId, isCurrent: false });
+    expect(await eligibility.hasActiveVerifiedMembership(studentId, institutionId)).toBe(false);
+
+    const renewed = await request(http).post('/admin/memberships')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ userId: studentId, institutionId, evidenceType: 'STUDENT_ID' }).expect(201);
+    const renewedId = renewed.body.membership.id;
+    membershipIds.push(renewedId);
+    await request(http).patch(`/admin/memberships/${renewedId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`).send({ reason: 'Renewed evidence checked' }).expect(200);
+    expect(await eligibility.hasActiveVerifiedMembership(studentId, institutionId)).toBe(true);
+    const deactivated = await request(http).patch(`/admin/memberships/${renewedId}/deactivate`)
+      .set('Authorization', `Bearer ${adminToken}`).send({ reason: 'Membership ended' }).expect(200);
+    expect(deactivated.body.membership).toMatchObject({ status: 'DEACTIVATED', revokedById: adminId, isCurrent: false });
     expect(await eligibility.hasActiveVerifiedMembership(studentId, institutionId)).toBe(false);
 
     const rejected = await request(http).post('/admin/memberships')
@@ -218,5 +262,16 @@ describeIf('Phase 3 Stage 2A administration API (PostgreSQL)', () => {
     );
     expect(JSON.stringify(history.body)).not.toContain('secret-ref-for-test');
     expect(history.body.decisionHistory.some((entry: any) => entry.metadata?.reason === 'Temporary verification review')).toBe(true);
+    expect(history.body.decisionHistory.every((entry: any) => entry.actorId === adminId)).toBe(true);
+    expect(history.body.decisionHistory.every((entry: any) => Number.isFinite(Date.parse(entry.createdAt)))).toBe(true);
+
+    const deactivationHistory = await request(http).get(`/admin/memberships/${renewedId}`)
+      .set('Authorization', `Bearer ${adminToken}`).expect(200);
+    expect(deactivationHistory.body.decisionHistory.map((entry: any) => entry.action)).toEqual(
+      expect.arrayContaining(['MEMBERSHIP_APPROVE', 'MEMBERSHIP_DEACTIVATE']),
+    );
+    expect(deactivationHistory.body.decisionHistory.some((entry: any) =>
+      entry.actorId === adminId && entry.metadata?.reason === 'Membership ended',
+    )).toBe(true);
   });
 });

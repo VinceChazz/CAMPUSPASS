@@ -151,19 +151,64 @@ describe('InstitutionAdminService', () => {
     }));
   });
 
-  it('suspends memberships using the existing REVOKED state and records a separate auditable decision', async () => {
+  it('suspends a verified membership with a distinct status and retained actor/reason history', async () => {
     const { service, prisma, tx } = fixture();
     prisma.institutionMembership.findUnique
       .mockResolvedValueOnce({ ...membershipRow, status: 'VERIFIED' })
-      .mockResolvedValue({ ...membershipRow, status: 'REVOKED', isCurrent: false });
+      .mockResolvedValue({ ...membershipRow, status: 'SUSPENDED', isCurrent: false });
     tx.institutionMembership.updateMany.mockResolvedValue({ count: 1 });
     prisma.auditLog.findMany.mockResolvedValue([]);
     await service.revokeMembership(MEMBERSHIP, { reason: 'Review required' }, ACTOR, 'SUSPEND');
     expect(tx.institutionMembership.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ status: 'REVOKED', isCurrent: false, revokedById: ACTOR, revokedAt: expect.any(Date) }),
+      data: expect.objectContaining({ status: 'SUSPENDED', isCurrent: false, revokedById: ACTOR, revokedAt: expect.any(Date) }),
     }));
     expect(tx.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ action: 'MEMBERSHIP_SUSPEND', metadata: expect.objectContaining({ decision: 'SUSPEND' }) }),
+      data: expect.objectContaining({
+        action: 'MEMBERSHIP_SUSPEND',
+        actorId: ACTOR,
+        entityId: MEMBERSHIP,
+        metadata: expect.objectContaining({ decision: 'SUSPEND', reason: 'Review required' }),
+      }),
+    }));
+  });
+
+  it('deactivates with a separate status and never supports automatic reactivation', async () => {
+    const { service, prisma, tx } = fixture();
+    prisma.institutionMembership.findUnique
+      .mockResolvedValueOnce({ ...membershipRow, status: 'VERIFIED' })
+      .mockResolvedValue({ ...membershipRow, status: 'DEACTIVATED', isCurrent: false });
+    tx.institutionMembership.updateMany.mockResolvedValue({ count: 1 });
+    prisma.auditLog.findMany.mockResolvedValue([]);
+    await service.revokeMembership(MEMBERSHIP, { reason: 'Membership ended' }, ACTOR, 'DEACTIVATE');
+    expect(tx.institutionMembership.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: MEMBERSHIP, status: { in: ['PENDING', 'VERIFIED'] }, isCurrent: true },
+      data: expect.objectContaining({ status: 'DEACTIVATED', isCurrent: false, revokedById: ACTOR }),
+    }));
+    expect(tx.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        action: 'MEMBERSHIP_DEACTIVATE',
+        actorId: ACTOR,
+        metadata: expect.objectContaining({ decision: 'DEACTIVATE', reason: 'Membership ended' }),
+      }),
+    }));
+
+    prisma.institutionMembership.findUnique.mockResolvedValue({ ...membershipRow, status: 'DEACTIVATED', isCurrent: false });
+    await expect(service.revokeMembership(MEMBERSHIP, { reason: 'Again' }, ACTOR, 'SUSPEND'))
+      .rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('keeps the membership decision and audit insert in the same transaction', async () => {
+    const { service, prisma, tx } = fixture();
+    prisma.institutionMembership.findUnique.mockResolvedValue(membershipRow);
+    tx.institutionMembership.updateMany.mockResolvedValue({ count: 1 });
+    tx.auditLog.create.mockRejectedValue(new Error('audit write failed'));
+
+    await expect(service.rejectMembership(MEMBERSHIP, { reason: 'Invalid evidence' }, ACTOR))
+      .rejects.toThrow('audit write failed');
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(tx.institutionMembership.updateMany).toHaveBeenCalled();
+    expect(tx.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ actorId: ACTOR, action: 'MEMBERSHIP_REJECT', entityId: MEMBERSHIP }),
     }));
   });
 });

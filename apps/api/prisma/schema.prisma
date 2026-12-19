@@ -26,8 +26,10 @@ enum MembershipStatus {
   PENDING
   VERIFIED
   REJECTED
-  REVOKED
+  REVOKED // Legacy historical state; new decisions use SUSPENDED or DEACTIVATED.
   EXPIRED
+  SUSPENDED
+  DEACTIVATED
 }
 
 enum MembershipEvidenceType {
@@ -127,6 +129,7 @@ model Department {
   memberships  InstitutionMembership[]
 
   @@unique([institutionId, code])
+  @@unique([id, institutionId])
   @@index([institutionId, active])
 }
 
@@ -151,13 +154,14 @@ model InstitutionMembership {
   updatedAt         DateTime                @updatedAt
   user              User                    @relation("MembershipUser", fields: [userId], references: [id], onDelete: Restrict)
   institution       Institution             @relation(fields: [institutionId], references: [id], onDelete: Restrict)
-  department        Department?             @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  department        Department?             @relation(fields: [departmentId, institutionId], references: [id, institutionId], onDelete: Restrict)
   verifiedBy        User?                   @relation("MembershipVerifiedBy", fields: [verifiedById], references: [id], onDelete: Restrict)
   rejectedBy        User?                   @relation("MembershipRejectedBy", fields: [rejectedById], references: [id], onDelete: Restrict)
   revokedBy         User?                   @relation("MembershipRevokedBy", fields: [revokedById], references: [id], onDelete: Restrict)
 
   @@index([userId, institutionId, status])
   @@index([institutionId, status])
+  @@index([departmentId])
   @@index([expiresAt])
   @@index([verifiedById])
   @@index([rejectedById])
