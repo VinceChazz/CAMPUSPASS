@@ -100,6 +100,21 @@ function assertDisposableTarget({ databaseUrl, optIn, expectedDatabaseName }) {
   return { databaseName };
 }
 
+function verifyDatabaseIdentity(identity, expectedDatabaseName) {
+  if (!identity || typeof identity.database_name !== 'string') {
+    throw new Error('Refusing bootstrap: PostgreSQL database identity could not be verified.');
+  }
+  if (identity.database_name !== expectedDatabaseName) {
+    throw new Error('Refusing bootstrap: connected PostgreSQL database does not match CAMPUSPASS_FRESH_DB_NAME.');
+  }
+  return {
+    databaseName: identity.database_name,
+    currentUser: identity.current_user,
+    serverAddress: identity.server_address,
+    serverPort: identity.server_port,
+  };
+}
+
 function assertMigrationHistory(rows) {
   if (!Array.isArray(rows) || rows.length !== REQUIRED_MIGRATIONS.length) {
     throw new Error('Refusing bootstrap: expected exactly the first three CampusPass migrations and no others.');
@@ -287,6 +302,14 @@ async function bootstrap(client, target) {
   await client.connect();
   let transactionOpen = false;
   try {
+    const identity = await client.query(
+      `SELECT current_database() AS database_name,
+              current_user AS current_user,
+              inet_server_addr()::text AS server_address,
+              inet_server_port() AS server_port`,
+    );
+    const verifiedIdentity = verifyDatabaseIdentity(identity.rows[0], target.expectedDatabaseName);
+
     await client.query('BEGIN');
     transactionOpen = true;
     await client.query("SELECT pg_advisory_xact_lock(hashtext('campuspass:fresh-stage1-event')::bigint)");
@@ -309,7 +332,7 @@ async function bootstrap(client, target) {
 
     await client.query('COMMIT');
     transactionOpen = false;
-    return { databaseName: target.databaseName, result: decision };
+    return { databaseName: verifiedIdentity.databaseName, result: decision };
   } catch (error) {
     if (transactionOpen) {
       await client.query('ROLLBACK').catch(() => undefined);
@@ -343,6 +366,7 @@ module.exports = {
   FIXTURE,
   REQUIRED_MIGRATIONS,
   assertDisposableTarget,
+  verifyDatabaseIdentity,
   assertMigrationHistory,
   classifyState,
   bootstrap,

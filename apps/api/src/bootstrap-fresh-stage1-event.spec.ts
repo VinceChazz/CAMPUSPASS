@@ -3,6 +3,7 @@ const {
   FIXTURE,
   REQUIRED_MIGRATIONS,
   assertDisposableTarget,
+  verifyDatabaseIdentity,
   assertMigrationHistory,
   classifyState,
   bootstrap,
@@ -49,6 +50,16 @@ function fakeClient(initialState: any) {
     connect: jest.fn(async () => undefined),
     end: jest.fn(async () => undefined),
     query: jest.fn(async (sql: string, params?: unknown[]) => {
+      if (sql.includes('current_database()')) {
+        return {
+          rows: [{
+            database_name: SAFE_TARGET.expectedDatabaseName,
+            current_user: 'campuspass',
+            server_address: '127.0.0.1',
+            server_port: 5432,
+          }],
+        };
+      }
       if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' || sql.includes('pg_advisory_xact_lock')) {
         return { rows: [] };
       }
@@ -81,6 +92,50 @@ const SAFE_TARGET = {
 };
 
 describe('fresh Stage 1 event bootstrap safety', () => {
+  it('rejects a PostgreSQL database identity mismatch', () => {
+    expect(() => verifyDatabaseIdentity({
+      database_name: 'campuspass',
+      current_user: 'campuspass',
+      server_address: '127.0.0.1',
+      server_port: 5432,
+    }, 'campuspass_fresh_bootstrap_test')).toThrow(/does not match/);
+  });
+
+  it('accepts the exact PostgreSQL database identity', () => {
+    expect(verifyDatabaseIdentity({
+      database_name: 'campuspass_fresh_bootstrap_test',
+      current_user: 'campuspass',
+      server_address: '127.0.0.1',
+      server_port: 5432,
+    }, 'campuspass_fresh_bootstrap_test')).toMatchObject({
+      databaseName: 'campuspass_fresh_bootstrap_test',
+    });
+  });
+
+  it('stops before migration or fixture queries when the connected database identity mismatches', async () => {
+    const client = {
+      connect: jest.fn(async () => undefined),
+      end: jest.fn(async () => undefined),
+      query: jest.fn(async (sql: string) => {
+        if (sql.includes('current_database()')) {
+          return {
+            rows: [{
+              database_name: 'campuspass',
+              current_user: 'campuspass',
+              server_address: '127.0.0.1',
+              server_port: 5432,
+            }],
+          };
+        }
+        throw new Error(`Unexpected query before identity verification: ${sql}`);
+      }),
+    };
+
+    await expect(bootstrap(client as any, SAFE_TARGET)).rejects.toThrow(/does not match/);
+    expect(client.query).toHaveBeenCalledTimes(1);
+    expect(client.end).toHaveBeenCalledTimes(1);
+  });
+
   it('requires explicit opt-in, a disposable database prefix, and an exact database-name confirmation', () => {
     expect(() => assertDisposableTarget({ ...SAFE_TARGET, optIn: undefined })).toThrow(/explicitly/);
     expect(() => assertDisposableTarget({

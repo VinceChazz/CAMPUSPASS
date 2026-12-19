@@ -17,6 +17,7 @@ The initial schema requires an event ID, slug, title, description, status, categ
 - `CAMPUSPASS_FRESH_DB_BOOTSTRAP=YES` is explicitly set.
 - The database name starts with `campuspass_fresh_`.
 - `CAMPUSPASS_FRESH_DB_NAME` exactly matches the database name encoded in `DATABASE_URL`.
+- After connecting, `current_database()` exactly matches `CAMPUSPASS_FRESH_DB_NAME`.
 - `_prisma_migrations` contains exactly the first three migrations, successfully applied and not rolled back.
 - The application tables are empty, or contain only the exact fixture rows previously created by this script.
 
@@ -65,3 +66,74 @@ npm test -w @campuspass/api -- --runInBand src/phase3-stage2a-admin.integration.
 The temporary staged directory copies `migration_lock.toml` unchanged and is removed on exit. The repository’s `migration_lock.toml` is not rewritten. `prisma migrate deploy` against the complete directory sees the first three migration names already applied and proceeds with the remaining migrations in order.
 
 The integration suite creates and cleans up its own test rows. The fixed fixture event is intentionally retained for the Stage 1 mapping and regression assertions. Do not use the existing development database for this procedure or for the integration run.
+
+## PowerShell staged installation
+
+Run this procedure from the repository root in Windows PowerShell. It uses a
+temporary directory, copies the original three migration directories and
+`migration_lock.toml` unchanged, and always removes the temporary directory.
+Do not edit or replace any historical migration file.
+
+Set environment variables for only this PowerShell process:
+
+```powershell
+$env:DATABASE_URL = "postgresql://<user>:<password>@<host>:5432/campuspass_fresh_<suffix>?schema=public"
+$env:CAMPUSPASS_FRESH_DB_NAME = "campuspass_fresh_<suffix>"
+$env:CAMPUSPASS_FRESH_DB_BOOTSTRAP = "YES"
+```
+
+Create and clean the staged migration directory:
+
+```powershell
+$stageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("campuspass-stage-" + [guid]::NewGuid())
+$stagePrisma = Join-Path $stageDir "prisma"
+$stageMigrations = Join-Path $stagePrisma "migrations"
+
+New-Item -ItemType Directory -Force -Path $stageMigrations | Out-Null
+
+try {
+    Copy-Item -LiteralPath "apps/api/prisma/schema.prisma" `
+        -Destination (Join-Path $stagePrisma "schema.prisma")
+    Copy-Item -LiteralPath "apps/api/prisma/migrations/migration_lock.toml" `
+        -Destination (Join-Path $stageMigrations "migration_lock.toml")
+
+    foreach ($migration in @(
+        "20261216145605_foundation",
+        "20261216161000_phase2_event_management",
+        "20261218064430_organizer_ownership_and_event_access"
+    )) {
+        Copy-Item -LiteralPath "apps/api/prisma/migrations/$migration" `
+            -Destination $stageMigrations -Recurse
+    }
+
+    # 1. Apply only migrations 1-3 through the staged schema and migration directory.
+    npx prisma migrate deploy --schema (Join-Path $stagePrisma "schema.prisma")
+    if ($LASTEXITCODE -ne 0) { throw "First-three-migration deployment failed." }
+
+    # 2. Verify the live PostgreSQL identity and insert/verify the Stage 1 fixture.
+    npm run bootstrap:fresh-stage1-event -w @campuspass/api
+    if ($LASTEXITCODE -ne 0) { throw "Fresh Stage 1 bootstrap failed." }
+
+    # 3. Deploy the remaining migrations from the complete repository migration directory.
+    npx prisma migrate deploy --schema "apps/api/prisma/schema.prisma"
+    if ($LASTEXITCODE -ne 0) { throw "Remaining-migration deployment failed." }
+
+    # 4. Run the Stage 2A integration suite against the disposable database.
+    $env:RUN_DB_INTEGRATION = "1"
+    npm test -w @campuspass/api -- --runInBand src/phase3-stage2a-admin.integration.spec.ts
+    if ($LASTEXITCODE -ne 0) { throw "Stage 2A integration tests failed." }
+}
+finally {
+    Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+    Remove-Item Env:CAMPUSPASS_FRESH_DB_NAME -ErrorAction SilentlyContinue
+    Remove-Item Env:CAMPUSPASS_FRESH_DB_BOOTSTRAP -ErrorAction SilentlyContinue
+    Remove-Item Env:RUN_DB_INTEGRATION -ErrorAction SilentlyContinue
+}
+```
+
+The temporary directory exists only during the procedure. Original migration
+directories and `migration_lock.toml` remain under
+`apps/api/prisma/migrations/` and are never rewritten. The first deploy uses
+only migrations 1-3, the bootstrap validates the real connected PostgreSQL
+database identity, and the second deploy applies all remaining migrations.
