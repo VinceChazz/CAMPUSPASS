@@ -13,6 +13,17 @@ const describeIf = enabled ? describe : describe.skip;
 const PASSWORD = 'Stage2AIntegrationPass1!';
 const SUFFIX = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
+export function normalizeStage2aEmailLabel(label: string): string {
+  return label
+    .trim()
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40) || 'test-user';
+}
+
 async function buildApp(): Promise<NestExpressApplication> {
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>({ rawBody: true });
@@ -38,9 +49,10 @@ describeIf('Phase 3 Stage 2A administration API (PostgreSQL)', () => {
   const userIds: string[] = [];
 
   async function createUser(role: 'ADMIN' | 'STUDENT', label: string) {
+    const emailLabel = normalizeStage2aEmailLabel(label);
     const user = await prisma.user.create({
       data: {
-        email: `stage2a-${label}-${SUFFIX}@example.edu`,
+        email: `stage2a-${emailLabel}-${SUFFIX}@example.edu`,
         passwordHash: await bcrypt.hash(PASSWORD, 4),
         roles: { create: { role } },
         profile: { create: { name: label } },
