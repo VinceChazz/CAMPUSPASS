@@ -11,6 +11,7 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "bootstrap:fresh-stage1-event": "node prisma/bootstrap-fresh-stage1-event.js",
+    "preflight:fresh-database": "node prisma/fresh-db-preflight.js",
     "seed": "node prisma/seed.js"
   },
   "dependencies": {

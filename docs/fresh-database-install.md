@@ -46,19 +46,23 @@ for migration in \
   cp -R "apps/api/prisma/migrations/$migration" "$stage_dir/prisma/migrations/$migration"
 done
 
-# 1. Apply only the first three unchanged migration directories.
+# 1. Verify the live PostgreSQL identity read-only, before any migration command.
+CAMPUSPASS_FRESH_DB_BOOTSTRAP=YES \
+node apps/api/prisma/fresh-db-preflight.js
+
+# 2. Apply only the first three unchanged migration directories.
 DATABASE_URL="$DATABASE_URL" npx prisma migrate deploy --schema "$stage_dir/prisma/schema.prisma"
 
-# 2. Insert/verify the expected fixture, explicitly naming the disposable DB.
+# 3. Insert/verify the expected fixture, explicitly naming the disposable DB.
 DATABASE_URL="$DATABASE_URL" \
 CAMPUSPASS_FRESH_DB_BOOTSTRAP=YES \
 CAMPUSPASS_FRESH_DB_NAME="$CAMPUSPASS_FRESH_DB_NAME" \
 npm run bootstrap:fresh-stage1-event -w @campuspass/api
 
-# 3. Use the complete repository migration directory for Stage 1 and later.
+# 4. Use the complete repository migration directory for Stage 1 and later.
 DATABASE_URL="$DATABASE_URL" npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
 
-# 4. Run the Stage 2A database integration suite against that disposable DB.
+# 5. Run the Stage 2A database integration suite against that disposable DB.
 DATABASE_URL="$DATABASE_URL" RUN_DB_INTEGRATION=1 \
 npm test -w @campuspass/api -- --runInBand src/phase3-stage2a-admin.integration.spec.ts
 ```
@@ -77,21 +81,26 @@ Do not edit or replace any historical migration file.
 Set environment variables for only this PowerShell process:
 
 ```powershell
+$previousErrorActionPreference = $ErrorActionPreference
+$ErrorActionPreference = "Stop"
+
+$originalDatabaseUrl = [Environment]::GetEnvironmentVariable("DATABASE_URL", "Process")
+$originalDatabaseName = [Environment]::GetEnvironmentVariable("CAMPUSPASS_FRESH_DB_NAME", "Process")
+$originalBootstrapOptIn = [Environment]::GetEnvironmentVariable("CAMPUSPASS_FRESH_DB_BOOTSTRAP", "Process")
+$originalRunDbIntegration = [Environment]::GetEnvironmentVariable("RUN_DB_INTEGRATION", "Process")
+
 $env:DATABASE_URL = "postgresql://<user>:<password>@<host>:5432/campuspass_fresh_<suffix>?schema=public"
 $env:CAMPUSPASS_FRESH_DB_NAME = "campuspass_fresh_<suffix>"
 $env:CAMPUSPASS_FRESH_DB_BOOTSTRAP = "YES"
-```
 
-Create and clean the staged migration directory:
-
-```powershell
-$stageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("campuspass-stage-" + [guid]::NewGuid())
-$stagePrisma = Join-Path $stageDir "prisma"
-$stageMigrations = Join-Path $stagePrisma "migrations"
-
-New-Item -ItemType Directory -Force -Path $stageMigrations | Out-Null
+$stageDir = $null
 
 try {
+    $stageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("campuspass-stage-" + [guid]::NewGuid())
+    $stagePrisma = Join-Path $stageDir "prisma"
+    $stageMigrations = Join-Path $stagePrisma "migrations"
+    New-Item -ItemType Directory -Force -Path $stageMigrations | Out-Null
+
     Copy-Item -LiteralPath "apps/api/prisma/schema.prisma" `
         -Destination (Join-Path $stagePrisma "schema.prisma")
     Copy-Item -LiteralPath "apps/api/prisma/migrations/migration_lock.toml" `
@@ -106,29 +115,54 @@ try {
             -Destination $stageMigrations -Recurse
     }
 
-    # 1. Apply only migrations 1-3 through the staged schema and migration directory.
+    # 1. Verify the live PostgreSQL identity read-only, before any migration command.
+    node apps/api/prisma/fresh-db-preflight.js
+    if ($LASTEXITCODE -ne 0) { throw "Fresh database preflight failed." }
+
+    # 2. Apply only migrations 1-3 through the staged schema and migration directory.
     npx prisma migrate deploy --schema (Join-Path $stagePrisma "schema.prisma")
     if ($LASTEXITCODE -ne 0) { throw "First-three-migration deployment failed." }
 
-    # 2. Verify the live PostgreSQL identity and insert/verify the Stage 1 fixture.
+    # 3. Verify the live PostgreSQL identity again and insert/verify the Stage 1 fixture.
     npm run bootstrap:fresh-stage1-event -w @campuspass/api
     if ($LASTEXITCODE -ne 0) { throw "Fresh Stage 1 bootstrap failed." }
 
-    # 3. Deploy the remaining migrations from the complete repository migration directory.
+    # 4. Deploy the remaining migrations from the complete repository migration directory.
     npx prisma migrate deploy --schema "apps/api/prisma/schema.prisma"
     if ($LASTEXITCODE -ne 0) { throw "Remaining-migration deployment failed." }
 
-    # 4. Run the Stage 2A integration suite against the disposable database.
+    # 5. Run the Stage 2A integration suite against the disposable database.
     $env:RUN_DB_INTEGRATION = "1"
     npm test -w @campuspass/api -- --runInBand src/phase3-stage2a-admin.integration.spec.ts
     if ($LASTEXITCODE -ne 0) { throw "Stage 2A integration tests failed." }
 }
 finally {
-    Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
-    Remove-Item Env:CAMPUSPASS_FRESH_DB_NAME -ErrorAction SilentlyContinue
-    Remove-Item Env:CAMPUSPASS_FRESH_DB_BOOTSTRAP -ErrorAction SilentlyContinue
-    Remove-Item Env:RUN_DB_INTEGRATION -ErrorAction SilentlyContinue
+    if ($stageDir -and (Test-Path -LiteralPath $stageDir)) {
+        Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    if ($null -eq $originalDatabaseUrl) {
+        Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+    } else {
+        $env:DATABASE_URL = $originalDatabaseUrl
+    }
+    if ($null -eq $originalDatabaseName) {
+        Remove-Item Env:CAMPUSPASS_FRESH_DB_NAME -ErrorAction SilentlyContinue
+    } else {
+        $env:CAMPUSPASS_FRESH_DB_NAME = $originalDatabaseName
+    }
+    if ($null -eq $originalBootstrapOptIn) {
+        Remove-Item Env:CAMPUSPASS_FRESH_DB_BOOTSTRAP -ErrorAction SilentlyContinue
+    } else {
+        $env:CAMPUSPASS_FRESH_DB_BOOTSTRAP = $originalBootstrapOptIn
+    }
+    if ($null -eq $originalRunDbIntegration) {
+        Remove-Item Env:RUN_DB_INTEGRATION -ErrorAction SilentlyContinue
+    } else {
+        $env:RUN_DB_INTEGRATION = $originalRunDbIntegration
+    }
+
+    $ErrorActionPreference = $previousErrorActionPreference
 }
 ```
 

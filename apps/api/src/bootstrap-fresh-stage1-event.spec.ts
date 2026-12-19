@@ -1,3 +1,5 @@
+export {};
+
 const {
   APPLICATION_TABLES,
   FIXTURE,
