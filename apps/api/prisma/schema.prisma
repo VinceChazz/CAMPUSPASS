@@ -22,6 +22,22 @@ enum EventStatus {
   COMPLETED
 }
 
+enum MembershipStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  REVOKED
+  EXPIRED
+}
+
+enum MembershipEvidenceType {
+  INSTITUTION_ID
+  STUDENT_ID
+  OFFICIAL_EMAIL
+  ENROLMENT_LETTER
+  OTHER
+}
+
 enum EventAccess {
   INSTITUTION_ONLY
   EXTERNAL_ALLOWED
@@ -62,19 +78,71 @@ enum ScanResult {
 }
 
 model User {
-  id              String         @id @default(uuid()) @db.Uuid
-  email           String         @unique
-  passwordHash    String
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
-  profile         UserProfile?
-  roles           UserRole[]
-  bookings        Booking[]
-  scanRecords     ScanRecord[]
-  notifications   Notification[]
-  auditLogs       AuditLog[]
-  staffAccount    StaffAccount?
-  organizerEvents Event[]        @relation("EventOrganizer")
+  id                     String                  @id @default(uuid()) @db.Uuid
+  email                  String                  @unique
+  passwordHash           String
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+  profile                UserProfile?
+  roles                  UserRole[]
+  bookings               Booking[]
+  scanRecords            ScanRecord[]
+  notifications          Notification[]
+  auditLogs              AuditLog[]
+  staffAccount           StaffAccount?
+  organizerEvents        Event[]                 @relation("EventOrganizer")
+  institutionMemberships InstitutionMembership[] @relation("MembershipUser")
+  verifiedMemberships    InstitutionMembership[] @relation("MembershipVerifiedBy")
+  rejectedMemberships    InstitutionMembership[] @relation("MembershipRejectedBy")
+  revokedMemberships     InstitutionMembership[] @relation("MembershipRevokedBy")
+}
+
+model Institution {
+  id              String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code            String                  @unique
+  name            String
+  shortName       String
+  institutionType String
+  location        String
+  active          Boolean                 @default(true)
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+  memberships     InstitutionMembership[]
+  events          Event[]
+
+  @@index([active])
+}
+
+model InstitutionMembership {
+  id                String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String                  @db.Uuid
+  institutionId     String                  @db.Uuid
+  status            MembershipStatus        @default(PENDING)
+  evidenceType      MembershipEvidenceType?
+  evidenceReference String?
+  evidenceNote      String?                 @db.Text
+  verifiedAt        DateTime?
+  expiresAt         DateTime?
+  revokedAt         DateTime?
+  rejectedAt        DateTime?
+  verifiedById      String?                 @db.Uuid
+  rejectedById      String?                 @db.Uuid
+  revokedById       String?                 @db.Uuid
+  isCurrent         Boolean                 @default(true)
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+  user              User                    @relation("MembershipUser", fields: [userId], references: [id], onDelete: Restrict)
+  institution       Institution             @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+  verifiedBy        User?                   @relation("MembershipVerifiedBy", fields: [verifiedById], references: [id], onDelete: Restrict)
+  rejectedBy        User?                   @relation("MembershipRejectedBy", fields: [rejectedById], references: [id], onDelete: Restrict)
+  revokedBy         User?                   @relation("MembershipRevokedBy", fields: [revokedById], references: [id], onDelete: Restrict)
+
+  @@index([userId, institutionId, status])
+  @@index([institutionId, status])
+  @@index([expiresAt])
+  @@index([verifiedById])
+  @@index([rejectedById])
+  @@index([revokedById])
 }
 
 model UserProfile {
@@ -117,6 +185,8 @@ model Event {
   posterUrl            String?
   bannerUrl            String?
   status               EventStatus     @default(DRAFT)
+  institutionId        String?         @db.Uuid
+  institution          Institution?    @relation(fields: [institutionId], references: [id], onDelete: SetNull)
   organizerId          String?         @db.Uuid
   access               EventAccess     @default(INSTITUTION_ONLY)
   organizer            User?           @relation("EventOrganizer", fields: [organizerId], references: [id], onDelete: SetNull)
@@ -143,6 +213,7 @@ model Event {
   @@index([categoryId])
   @@index([venueId])
   @@index([organizerId])
+  @@index([institutionId])
 }
 
 model EventSchedule {
