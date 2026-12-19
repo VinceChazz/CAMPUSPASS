@@ -10,6 +10,7 @@
     "start": "node dist/main",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
+    "bootstrap:fresh-stage1-event": "node prisma/bootstrap-fresh-stage1-event.js",
     "seed": "node prisma/seed.js"
   },
   "dependencies": {
