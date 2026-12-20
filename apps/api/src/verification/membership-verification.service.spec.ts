@@ -4,11 +4,12 @@ import { ConflictException } from '@nestjs/common';
 describe('verification job worker', () => {
   it('claims a job once and routes source-unavailable cases to manual review', async () => {
     const job = { id: 'job-1', attempts: 0 };
-    const application = { id: 'app-1', status: 'PROCESSING', institutionId: 'inst-1', userId: 'user-1', studentId: 'S-1', institution: { name: 'Example University' }, department: null, user: { profile: { name: 'Student' } }, evidence: [] };
+    const submittedAt = new Date();
+    const application = { id: 'app-1', status: 'PROCESSING', institutionId: 'inst-1', userId: 'user-1', studentId: 'S-1', lastSubmittedAt: submittedAt, institution: { name: 'Example University' }, department: null, user: { profile: { name: 'Student' } }, evidence: [] };
     const calls: any[] = [];
     const db: any = {
       verificationJob: { findFirst: jest.fn().mockResolvedValue(job), updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ ...job, application }), update: jest.fn(async x => calls.push(x.data)) },
-      membershipApplication: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), update: jest.fn(async x => calls.push({ application: x.data })) },
+      membershipApplication: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), update: jest.fn(async x => calls.push({ application: x.data })), findUnique: jest.fn().mockResolvedValue({ status: 'PROCESSING', lastSubmittedAt: submittedAt }) },
       applicationEvidence: {}, verificationAttempt: { create: jest.fn(), count: jest.fn().mockResolvedValue(0) }, institutionalProviderConfig: { findFirst: jest.fn().mockResolvedValue(null) },
       notification: { create: jest.fn() }, auditLog: { create: jest.fn() },
     };
@@ -34,6 +35,7 @@ describe('membership resubmission lifecycle', () => {
     process.env.STUDENT_ID_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64url');
     try {
     const tx: any = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
       membershipApplication: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       applicationEvidence: { create: jest.fn() },
       verificationJob: { create: jest.fn() },

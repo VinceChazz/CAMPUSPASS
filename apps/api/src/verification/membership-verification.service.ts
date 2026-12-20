@@ -93,6 +93,10 @@ export class MembershipVerificationService implements OnModuleInit, OnModuleDest
     try {
       await this.prisma.$transaction(async (tx) => {
         const db = tx as any;
+        // Take an exclusive row lock before checking the status again. The
+        // outer check is only an early rejection; this guarded update is the
+        // real admission check and serializes concurrent resubmissions.
+        await db.$queryRaw`SELECT id FROM "MembershipApplication" WHERE id = ${appId}::uuid FOR UPDATE`;
         const changed = await db.membershipApplication.updateMany({
           where: { id: appId, userId, status: 'NEEDS_RESUBMISSION' },
           data: {
@@ -107,11 +111,42 @@ export class MembershipVerificationService implements OnModuleInit, OnModuleDest
         });
         if (!changed.count) throw new ConflictException('Application changed while replacement evidence was uploading');
         await db.applicationEvidence.create({ data: { applicationId: appId, storageKey: stored.key, contentType: stored.contentType, sizeBytes: stored.sizeBytes, sha256: stored.sha256, evidenceType: input.evidenceType, status: 'SCAN_PENDING' } });
-        await db.verificationJob.create({ data: { applicationId: appId, attemptKind: 'IDENTITY_AND_MEMBERSHIP', status: 'PENDING' } });
+
+        // Preserve the active-job invariant (VerificationJob_active_unique) while
+        // never discarding a job that may currently be processing.
+        // 1) Reuse any PENDING/RETRY_WAIT slot for the new submission.
+        // 2) If a PROCESSING job exists, keep it (it reads latest evidence/app
+        //    state at execution time and the worker re-queues it when it detects a
+        //    newer submission). 3) Otherwise create a new PENDING job, tolerating a
+        //    concurrent creator via the unique constraint.
+        const reset = await db.verificationJob.updateMany({
+          where: { applicationId: appId, attemptKind: 'IDENTITY_AND_MEMBERSHIP', status: { in: ['PENDING', 'RETRY_WAIT'] } },
+          data: { status: 'PENDING', runAfter: new Date(), leaseUntil: null, lastError: null, attempts: 0 },
+        });
+        if (!reset.count) {
+          const processing = await db.verificationJob.findFirst({ where: { applicationId: appId, attemptKind: 'IDENTITY_AND_MEMBERSHIP', status: 'PROCESSING' }, select: { id: true } });
+          if (!processing) {
+            try {
+              await db.verificationJob.create({ data: { applicationId: appId, attemptKind: 'IDENTITY_AND_MEMBERSHIP', status: 'PENDING' } });
+            } catch (error) {
+              if ((error as { code?: string })?.code !== 'P2002') throw error;
+              const active = await db.verificationJob.findFirst({ where: { applicationId: appId, attemptKind: 'IDENTITY_AND_MEMBERSHIP', status: { in: ['PENDING', 'PROCESSING', 'RETRY_WAIT'] } }, select: { id: true, status: true } });
+              if (!active) throw error;
+              if (active.status !== 'PROCESSING') {
+                await db.verificationJob.updateMany({ where: { id: active.id, status: { in: ['PENDING', 'RETRY_WAIT'] } }, data: { status: 'PENDING', runAfter: new Date(), leaseUntil: null, lastError: null, attempts: 0 } });
+              }
+            }
+          }
+        }
+
         await tx.notification.create({ data: { userId, title: 'Resubmission received', body: 'Your replacement evidence was received and will be reviewed.' } });
         await tx.auditLog.create({ data: { actorId: userId, action: 'MEMBERSHIP_APPLICATION_RESUBMITTED', entityType: 'MembershipApplication', entityId: appId, metadata: { evidenceType: input.evidenceType } } });
       });
-    } catch (e) { await this.storage.remove(stored.key); throw e; }
+    } catch (e) {
+      await this.storage.remove(stored.key);
+      if ((e as { code?: string })?.code === 'P2002') throw new ConflictException('Application changed during resubmission');
+      throw e;
+    }
     return { application: { id: appId, status: 'SUBMITTED' } };
   }
 
@@ -258,8 +293,23 @@ export class MembershipVerificationService implements OnModuleInit, OnModuleDest
       if (!candidate) return false;
       const claimed = await t.verificationJob.updateMany({ where: { id: candidate.id, OR: [{ status: { in: ['PENDING','RETRY_WAIT'] } }, { status: 'PROCESSING', leaseUntil: { lt: new Date() } }] }, data: { status: 'PROCESSING', leaseUntil: new Date(Date.now() + 60_000), attempts: { increment: 1 } } });
       if (!claimed.count) return false;
-      try { await this.processJob(candidate.id); await t.verificationJob.updateMany({ where: { id: candidate.id, status: 'PROCESSING' }, data: { status: 'COMPLETED', leaseUntil: null, lastError: null } }); }
-      catch { const next = candidate.attempts + 1; const job = await t.verificationJob.findUnique({ where: { id: candidate.id }, select: { applicationId: true, application: { select: { institutionId: true } } } }); const config = job?.application ? await t.institutionalProviderConfig.findFirst({ where: { institutionId: job.application.institutionId, enabled: true, authorized: true }, select: { maxRetries: true } }) : null; const exhausted = next >= Math.min(RETRY_MAX, (config?.maxRetries ?? 3) + 1); await t.verificationJob.update({ where: { id: candidate.id }, data: { status: exhausted ? 'DEAD_LETTER' : 'RETRY_WAIT', runAfter: new Date(Date.now() + Math.min(60 * 60_000, 5000 * 2 ** next)), leaseUntil: null, lastError: 'Verification processing failed' } }); if (exhausted && job) { const queued = await t.membershipApplication.updateMany({ where: { id: job.applicationId, status: { in: ['SUBMITTED','PROCESSING'] } }, data: { status: 'REVIEW_REQUIRED' } }); if (queued.count) { const app = await t.membershipApplication.findUnique({ where: { id: job.applicationId }, select: { userId: true } }); if (app) await this.prisma.notification.create({ data: { userId: app.userId, title: 'Manual review required', body: 'Automated verification could not complete. Your application is queued for authorized manual review.' } }); } } }
+      try {
+        await this.processJob(candidate.id);
+        // processJob may re-queue the same active job when a resubmission arrived
+        // mid-processing; only mark COMPLETED when it is still the same lease.
+        await t.verificationJob.updateMany({ where: { id: candidate.id, status: 'PROCESSING' }, data: { status: 'COMPLETED', leaseUntil: null, lastError: null } });
+      }
+      catch {
+        const next = candidate.attempts + 1;
+        const job = await t.verificationJob.findUnique({ where: { id: candidate.id }, select: { applicationId: true, application: { select: { institutionId: true } } } });
+        const config = job?.application ? await t.institutionalProviderConfig.findFirst({ where: { institutionId: job.application.institutionId, enabled: true, authorized: true }, select: { maxRetries: true } }) : null;
+        const exhausted = next >= Math.min(RETRY_MAX, (config?.maxRetries ?? 3) + 1);
+        await t.verificationJob.update({ where: { id: candidate.id }, data: { status: exhausted ? 'DEAD_LETTER' : 'RETRY_WAIT', runAfter: new Date(Date.now() + Math.min(60 * 60_000, 5000 * 2 ** next)), leaseUntil: null, lastError: 'Verification processing failed' } });
+        if (exhausted && job) {
+          const queued = await t.membershipApplication.updateMany({ where: { id: job.applicationId, status: { in: ['SUBMITTED','PROCESSING'] } }, data: { status: 'REVIEW_REQUIRED' } });
+          if (queued.count) { const app = await t.membershipApplication.findUnique({ where: { id: job.applicationId }, select: { userId: true } }); if (app) await this.prisma.notification.create({ data: { userId: app.userId, title: 'Manual review required', body: 'Automated verification could not complete. Your application is queued for authorized manual review.' } }); }
+        }
+      }
       return true;
     } finally { this.active = false; }
   }
@@ -279,6 +329,7 @@ export class MembershipVerificationService implements OnModuleInit, OnModuleDest
       await t.verificationJob.updateMany({ where: { id: jobId, status: 'PROCESSING' }, data: { status: 'CANCELLED', leaseUntil: null } });
       return;
     }
+    const latestSubmittedAt = new Date(app.lastSubmittedAt).getTime();
     const evidence = app.evidence[0]; const now = new Date();
     const studentId = decryptStudentIdentifier(app.studentId);
     const sequenceStart = await t.verificationAttempt.count({ where: { applicationId: app.id } }) + 1;
@@ -310,5 +361,13 @@ export class MembershipVerificationService implements OnModuleInit, OnModuleDest
       if (queued.count) await this.prisma.notification.create({ data: { userId: app.userId, title: 'Manual review required', body: 'An authorized institutional data source is unavailable. Your application has been routed to an administrator for manual review.' } });
     }
     await this.prisma.auditLog.create({ data: { action: 'MEMBERSHIP_VERIFICATION_PROCESSED', entityType: 'MembershipApplication', entityId: app.id, metadata: { ocrReadable: Boolean(ocr.readable), syntheticProvider: config?.providerKey === 'synthetic' } } });
+
+    // If the student resubmitted while this job was processing, the app is back
+    // to SUBMITTED with newer evidence. Re-queue this same active job (do not
+    // mark COMPLETED) so the new submission is processed; no duplicate active job.
+    const latest = await t.membershipApplication.findUnique({ where: { id: app.id }, select: { status: true, lastSubmittedAt: true } });
+    if (latest?.status === 'SUBMITTED' && new Date(latest.lastSubmittedAt).getTime() > latestSubmittedAt) {
+      await t.verificationJob.updateMany({ where: { id: jobId, status: 'PROCESSING' }, data: { status: 'PENDING', runAfter: new Date(), leaseUntil: null, lastError: null } });
+    }
   }
 }
