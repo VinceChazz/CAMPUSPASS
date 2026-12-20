@@ -115,13 +115,28 @@ describeIf('Phase 2 API integration', () => {
   });
 
   afterAll(async () => {
-    if (createdEventIds.length) {
-      await prisma.event.deleteMany({ where: { id: { in: createdEventIds } } });
+    try {
+      if (createdEventIds.length) {
+        await prisma.event.deleteMany({ where: { id: { in: createdEventIds } } });
+      }
+      if (createdUserIds.length) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const deadline = Date.now() + 2_000;
+        while (Date.now() < deadline) {
+          await prisma.emailVerificationToken.deleteMany({
+            where: { userId: { in: createdUserIds } },
+          });
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          const remaining = await prisma.emailVerificationToken.count({
+            where: { userId: { in: createdUserIds } },
+          });
+          if (!remaining) break;
+        }
+        await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+      }
+    } finally {
+      await app.close();
     }
-    if (createdUserIds.length) {
-      await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
-    }
-    await app.close();
   });
 
   // ─────────────────────────── Public read model ───────────────────────────
