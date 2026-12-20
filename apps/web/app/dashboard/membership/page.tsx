@@ -5,11 +5,11 @@ import { useRouter } from 'next/navigation';
 import React, { useEffect, useState } from 'react';
 import { apiGet, apiPost } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
-import { canReplaceMembershipEvidence, isMembershipTerminal, membershipReasonMessage, membershipStatusLabel, needsHumanReview } from '../../../lib/membership-verification';
+import { canReplaceMembershipEvidence, institutionAvailableForApplication, isMembershipTerminal, membershipReasonMessage, membershipStatusLabel, needsHumanReview } from '../../../lib/membership-verification';
 
 type Dept = { id: string; name: string };
 type Institution = { id: string; name: string; departments: Dept[] };
-type Application = { id: string; status: string; submittedAt: string; institution: { name: string }; department: { name: string } | null; membership: {status:string;verifiedAt:string|null}|null; evidence: { id: string; status: string; evidenceType: string }[]; verificationHistory: { source: string; outcome: string; reasonCodes: string[]; at: string }[] };
+type Application = { id: string; status: string; submittedAt: string; institution: { id: string; name: string }; department: { name: string } | null; membership: {status:string;verifiedAt:string|null}|null; evidence: { id: string; status: string; evidenceType: string }[]; verificationHistory: { source: string; outcome: string; reasonCodes: string[]; at: string }[] };
 type StudentNotification = { id:string; title:string; body:string; createdAt:string; readAt:string|null };
 const evidenceTypes = ['STUDENT_ID','ENROLMENT_LETTER','INSTITUTION_ID','OTHER'];
 
@@ -32,6 +32,8 @@ export default function MembershipVerificationPage() {
   };
   if (!ready || !user) return <div className="loading-row" style={{minHeight:'50vh'}}>Loading membership verification…</div>;
   const selected = institutions.find(i => i.id === institutionId);
+  const institutionsAvailableToApply = institutions.filter(i => institutionAvailableForApplication(i.id, applications));
+  const canStartApplication = institutionsAvailableToApply.length > 0;
   return <div className="page-container" style={{maxWidth:1000, paddingTop:40, paddingBottom:70}}>
     <Link href="/dashboard" className="muted">← Back to dashboard</Link>
     <div className="section-heading" style={{marginTop:24}}><div><p className="eyebrow">STUDENT MEMBERSHIP</p><h1>Verify your student identity</h1><p className="muted">Upload an ID card or enrollment document. We use documents only as supporting evidence; OCR or a plausible ID never approves membership by itself.</p></div></div>
@@ -46,9 +48,9 @@ export default function MembershipVerificationPage() {
       {canReplaceMembershipEvidence(app.status) && <div style={{marginTop:16}}><p>Replace your evidence and resubmit. The reviewer will share a non-sensitive reason code below.</p><label>Student ID<input value={studentId} onChange={e=>setStudentId(e.target.value)} maxLength={100}/></label><label>Evidence type<select value={evidenceType} onChange={e=>setEvidenceType(e.target.value)}>{evidenceTypes.map(x=><option key={x}>{x}</option>)}</select></label><label>Replacement file<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={e=>setFile(e.target.files?.[0] || null)}/></label><button className="btn btn-primary" disabled={busy || !studentId.trim()} onClick={()=>submit(app)}>{busy?'Uploading…':'Resubmit evidence'}</button></div>}
       {app.verificationHistory.length>0 && <details style={{marginTop:14}}><summary>Verification history</summary><ul>{app.verificationHistory.map((x,i)=><li key={i}>{x.source.replaceAll('_',' ')} — {x.outcome.replaceAll('_',' ').toLowerCase()}{x.reasonCodes.length?`: ${x.reasonCodes.map(membershipReasonMessage).join(' ')}`:''}</li>)}</ul></details>}
     </section>)}
-    {!applications.some(a=>!isMembershipTerminal(a.status)) && <form className="surface-card" style={{padding:24,marginTop:20}} onSubmit={e=>{e.preventDefault();void submit();}}>
+    {canStartApplication && <form className="surface-card" style={{padding:24,marginTop:20}} onSubmit={e=>{e.preventDefault();void submit();}}>
       <h2>Start a membership application</h2><p className="muted">Use your institutional student identifier. It is not shown in your application status view.</p>
-      <label>Institution<select required value={institutionId} onChange={e=>{setInstitutionId(e.target.value);setDepartmentId('');}}><option value="">Choose institution</option>{institutions.map(i=><option key={i.id} value={i.id}>{i.name}</option>)}</select></label>
+      <label>Institution<select required value={institutionId} onChange={e=>{setInstitutionId(e.target.value);setDepartmentId('');}}><option value="">Choose institution</option>{institutionsAvailableToApply.map(i=><option key={i.id} value={i.id}>{i.name}</option>)}</select></label>
       <label>Department (optional)<select value={departmentId} onChange={e=>setDepartmentId(e.target.value)}><option value="">Choose department</option>{selected?.departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
       <label>Student ID<input required maxLength={100} autoComplete="off" value={studentId} onChange={e=>setStudentId(e.target.value)}/></label>
       <label>Evidence type<select value={evidenceType} onChange={e=>setEvidenceType(e.target.value)}>{evidenceTypes.map(x=><option key={x}>{x}</option>)}</select></label>

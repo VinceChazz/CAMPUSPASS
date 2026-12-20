@@ -21,4 +21,10 @@ describe('PrivateEvidenceStorage', () => {
     await expect(storage.put({ buffer: Buffer.from('%PDF-1.7\n%%EOF'), mimetype: 'application/pdf', originalname: '../x.png' } as Express.Multer.File)).rejects.toBeInstanceOf(BadRequestException);
     await expect(storage.get('ev/../../secret')).rejects.toBeInstanceOf(BadRequestException);
   });
+  it('rejects evidence retrieval when size or SHA-256 integrity differs', async () => {
+    const png = Buffer.alloc(24); Buffer.from([137,80,78,71,13,10,26,10]).copy(png); Buffer.from('IHDR').copy(png,12);
+    const saved = await storage.put({ buffer: png, mimetype: 'image/png', originalname: 'card.png' } as Express.Multer.File);
+    await expect(storage.get(saved.key, '0'.repeat(64), png.length)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(storage.get(saved.key, saved.sha256, png.length + 1)).rejects.toBeInstanceOf(BadRequestException);
+  });
 });

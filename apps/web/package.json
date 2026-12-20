@@ -9,10 +9,10 @@
     "test": "node --test server/client-ip.test.mjs lib/dashboard-routing.test.mjs lib/event-management.test.mjs lib/membership-verification.test.mjs"
   },
   "dependencies": {
+    "@campuspass/shared": "*",
     "next": "^15.5.31",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "@campuspass/shared": "*"
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",

@@ -15,6 +15,11 @@ test('status lifecycle distinguishes active review, resubmission and terminal st
  assert.equal(workflow.isMembershipTerminal('PROCESSING'),false);
 });
 test('email verification is not membership proof and cannot replace institutional review',()=>assert.equal(workflow.emailVerificationIsMembershipProof(),false));
+test('application form availability is scoped to each institution',()=>{
+  const applications=[{institution:{id:'inst-a'},status:'PROCESSING'}];
+  assert.equal(workflow.institutionAvailableForApplication('inst-a',applications),false);
+  assert.equal(workflow.institutionAvailableForApplication('inst-b',applications),true);
+});
 test('admin decisions are limited to active, undecided review states',()=>{
  assert.equal(workflow.canIssueAdminDecision('REVIEW_REQUIRED'),true);
  assert.equal(workflow.canIssueAdminDecision('APPROVED'),false);

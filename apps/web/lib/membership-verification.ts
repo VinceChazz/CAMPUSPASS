@@ -4,6 +4,9 @@ export function membershipStatusLabel(status: string): string { return labels[st
 export function canReplaceMembershipEvidence(status: string): boolean { return status === 'NEEDS_RESUBMISSION'; }
 export function needsHumanReview(status: string): boolean { return status === 'REVIEW_REQUIRED'; }
 export function isMembershipTerminal(status: string): boolean { return ['APPROVED','REJECTED','WITHDRAWN'].includes(status); }
+export function institutionAvailableForApplication(institutionId: string, applications: Array<{ institution: { id: string }; status: string }>): boolean {
+  return !applications.some(application => application.institution.id === institutionId && !isMembershipTerminal(application.status));
+}
 export function isSupportedEvidenceMime(mime: string): boolean { return ['image/jpeg','image/png','image/webp','application/pdf'].includes(mime); }
 export function canIssueAdminDecision(status: string): boolean { return ['SUBMITTED','PROCESSING','REVIEW_REQUIRED'].includes(status); }
 export function emailVerificationIsMembershipProof(): false { return false; }

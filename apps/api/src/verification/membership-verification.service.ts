@@ -93,8 +93,20 @@ export class MembershipVerificationService implements OnModuleInit, OnModuleDest
     try {
       await this.prisma.$transaction(async (tx) => {
         const db = tx as any;
+        const changed = await db.membershipApplication.updateMany({
+          where: { id: appId, userId, status: 'NEEDS_RESUBMISSION' },
+          data: {
+            studentId: encryptStudentIdentifier(input.studentId.trim()),
+            status: 'SUBMITTED',
+            submissionCount: { increment: 1 },
+            lastSubmittedAt: new Date(),
+            membershipId: null,
+            decidedAt: null,
+            decidedById: null,
+          },
+        });
+        if (!changed.count) throw new ConflictException('Application changed while replacement evidence was uploading');
         await db.applicationEvidence.create({ data: { applicationId: appId, storageKey: stored.key, contentType: stored.contentType, sizeBytes: stored.sizeBytes, sha256: stored.sha256, evidenceType: input.evidenceType, status: 'SCAN_PENDING' } });
-        await db.membershipApplication.update({ where: { id: appId }, data: { studentId: encryptStudentIdentifier(input.studentId.trim()), status: 'SUBMITTED', submissionCount: { increment: 1 }, lastSubmittedAt: new Date() } });
         await db.verificationJob.create({ data: { applicationId: appId, attemptKind: 'IDENTITY_AND_MEMBERSHIP', status: 'PENDING' } });
         await tx.notification.create({ data: { userId, title: 'Resubmission received', body: 'Your replacement evidence was received and will be reviewed.' } });
         await tx.auditLog.create({ data: { actorId: userId, action: 'MEMBERSHIP_APPLICATION_RESUBMITTED', entityType: 'MembershipApplication', entityId: appId, metadata: { evidenceType: input.evidenceType } } });
@@ -115,7 +127,7 @@ export class MembershipVerificationService implements OnModuleInit, OnModuleDest
   async getStudentEvidence(userId: string, evidenceId: string) {
     const row = await (this.prisma as any).applicationEvidence.findFirst({ where: { id: evidenceId, application: { userId } } });
     if (!row || row.deletedAt || row.status === 'DELETED') throw new NotFoundException('Evidence not found');
-    return { bytes: await this.storage.get(row.storageKey), contentType: row.contentType };
+    return { bytes: await this.storage.get(row.storageKey, row.sha256, row.sizeBytes), contentType: row.contentType };
   }
 
   async listReviewQueue(actorId: string, status = 'REVIEW_REQUIRED') {
@@ -142,7 +154,7 @@ export class MembershipVerificationService implements OnModuleInit, OnModuleDest
     const row = await (this.prisma as any).applicationEvidence.findUnique({ where: { id: evidenceId }, include: { application: { select: { institutionId: true } } } });
     if (!row || row.deletedAt || row.status === 'DELETED') throw new NotFoundException('Evidence not found');
     await this.requireScope(actorId, row.application.institutionId);
-    return { bytes: await this.storage.get(row.storageKey), contentType: row.contentType };
+    return { bytes: await this.storage.get(row.storageKey, row.sha256, row.sizeBytes), contentType: row.contentType };
   }
 
   async decide(actorId: string, appId: string, decision: 'APPROVE'|'REJECT'|'RESUBMIT', reasonCode: string) {
@@ -210,7 +222,14 @@ export class MembershipVerificationService implements OnModuleInit, OnModuleDest
     const expired = await t.applicationEvidence.findMany({ where: { deletedAt: null, application: { status: { in: ['APPROVED','REJECTED','WITHDRAWN'] }, updatedAt: { lt: cutoff } } }, take: 100, orderBy: { uploadedAt: 'asc' }, select: { id: true, storageKey: true } });
     let removed = 0;
     for (const row of expired) {
-      try { await this.storage.remove(row.storageKey); await t.applicationEvidence.update({ where: { id: row.id }, data: { status: 'DELETED', deletedAt: new Date() } }); removed++; }
+      try {
+        await this.storage.remove(row.storageKey);
+        await this.prisma.$transaction(async (tx) => {
+          await (tx as any).applicationEvidence.update({ where: { id: row.id }, data: { status: 'DELETED', deletedAt: new Date() } });
+          await tx.auditLog.create({ data: { action: 'EVIDENCE_PURGED', entityType: 'ApplicationEvidence', entityId: row.id, metadata: { retentionSweep: true } } });
+        });
+        removed++;
+      }
       catch { /* Keep the metadata and retry at the next retention sweep. */ }
     }
     return { removed };

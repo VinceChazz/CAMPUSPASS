@@ -40,8 +40,18 @@ export class PrivateEvidenceStorage {
     return { key, contentType: file.mimetype, sizeBytes: file.buffer.length, sha256: createHash('sha256').update(file.buffer).digest('hex') };
   }
 
-  async get(key: string): Promise<Buffer> {
-    try { return await readFile(this.path(key)); }
+  async get(key: string, expectedSha256?: string, expectedSizeBytes?: number): Promise<Buffer> {
+    try {
+      const bytes = await readFile(this.path(key));
+      if (expectedSizeBytes !== undefined && bytes.length !== expectedSizeBytes) {
+        throw new BadRequestException('Evidence integrity check failed');
+      }
+      if (expectedSha256) {
+        const digest = createHash('sha256').update(bytes).digest('hex');
+        if (digest !== expectedSha256) throw new BadRequestException('Evidence integrity check failed');
+      }
+      return bytes;
+    }
     catch { throw new BadRequestException('Evidence is unavailable'); }
   }
 

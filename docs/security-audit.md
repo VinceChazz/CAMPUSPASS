@@ -1,5 +1,27 @@
 # Dependency security review (Phase 1.1)
 
+## Remediation update — PR #11 security correction
+
+The dependency remediation completed on 2026-12-20 produced the following production audit state:
+
+- Critical: 0
+- High: 0
+- Moderate: 41
+- Low: 0
+
+Key remediations:
+
+- `tar` is overridden to 8.1.10 through the Expo build chain.
+- `@xmldom/xmldom` is overridden to 0.9.12.
+- `body-parser` is pinned to 1.20.9 and `multer` to 2.5.0, including a package-scoped override for `@nestjs/platform-express`.
+- `postcss` is overridden to 8.5.35.
+- `image-size` is overridden to 2.4.0.
+- Prisma CLI/client are aligned to 6.12.0 outside the affected advisory range; the repository's existing schema and engine configuration are retained.
+- Runtime Nest packages remain on the compatible 10.4.22 line. The Nest CLI is updated independently to 11.0.24 for build tooling.
+- Expo remains on SDK 52 with React Native 0.76.9 and compatible mobile web runtime packages.
+
+The remaining 41 moderate advisories are primarily transitive Expo/React Native build tooling and test-tool chains. No critical or high production advisories remain in the final `npm audit --omit=dev` report. Moderate advisories require continued monitoring and future coordinated SDK/toolchain upgrades.
+
 ## Summary
 
 Baseline `npm install` audit reported 61 entries: 3 low, 39 moderate, 17 high, 2 critical. After lockfile refresh and upgrading Next.js from 14.x to 15.5.31 with successful web build, current `npm audit --json` reports 75 advisory records: **3 low, 54 moderate, 17 high, 1 critical** (final run on 2026-12-20). npm advisory counts are per affected package, not unique root causes; overlapping dependency chains mean counts differ from unique vulnerabilities. `npm audit fix` was attempted without `--force`; a forced major rewrite was deliberately avoided.
