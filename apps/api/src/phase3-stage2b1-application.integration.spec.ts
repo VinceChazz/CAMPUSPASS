@@ -60,6 +60,11 @@ function stripComments(block: string): string {
     .join('\n');
 }
 
+/** Removes `--` SQL comments so assertions inspect executable statements only. */
+function stripSqlComments(sql: string): string {
+  return sql.replace(/^\s*--.*$/gm, '');
+}
+
 function sqlEnumValues(sql: string, name: string): string[] {
   const match = sql.match(new RegExp(`CREATE TYPE "${name}" AS ENUM \\(([^)]*)\\);`));
   if (!match) throw new Error(`Migration does not create enum ${name}`);
@@ -167,11 +172,38 @@ describe('Phase 3 Stage 2B.1 application schema review', () => {
       /department\s+Department\?\s+@relation\(fields: \[departmentId, institutionId\], references: \[id, institutionId\], onDelete: Restrict\)/,
     );
     expect(block).toMatch(
-      /membership\s+InstitutionMembership\?\s+@relation\(fields: \[membershipId\], references: \[id\], onDelete: Restrict\)/,
+      /membership\s+InstitutionMembership\?\s+@relation\(fields: \[membershipId, userId, institutionId\], references: \[id, userId, institutionId\], onDelete: Restrict\)/,
     );
     // The composite foreign key requires the composite unique key on Department,
     // which Stage 2A already provides.
     expect(modelBlock(readSchema(), 'Department')).toContain('@@unique([id, institutionId])');
+    // ...and the composite unique key on InstitutionMembership that makes the
+    // application-to-membership binding and its one-to-one cardinality valid.
+    expect(modelBlock(readSchema(), 'InstitutionMembership')).toContain(
+      '@@unique([id, userId, institutionId])',
+    );
+  });
+
+  it('enforces one-to-one application-to-membership linkage while allowing unlinked applications', () => {
+    const sql = readMigrationSql();
+    expect(sql).toContain('CREATE UNIQUE INDEX "InstitutionMembership_id_userId_institutionId_key"');
+    expect(sql).toContain('ON "InstitutionMembership"("id", "userId", "institutionId")');
+    expect(sql).toContain(
+      'CREATE UNIQUE INDEX "MembershipApplication_membershipId_userId_institutionId_key"',
+    );
+    expect(sql).toContain('ON "MembershipApplication"("membershipId", "userId", "institutionId")');
+    // Multiple NULL membershipId values must stay permitted: no statement may
+    // opt into NULLS NOT DISTINCT (checked on executable statements only, so
+    // explanatory comments do not interfere).
+    expect(stripSqlComments(sql)).not.toMatch(/NULLS NOT DISTINCT/i);
+
+    const applicationBlock = modelBlock(readSchema(), 'MembershipApplication');
+    expect(applicationBlock).toContain('@@unique([membershipId, userId, institutionId])');
+    expect(applicationBlock).toMatch(/^\s*membershipId\s+String\?\s+@db\.Uuid\s*$/m);
+
+    const membershipBlock = modelBlock(readSchema(), 'InstitutionMembership');
+    expect(membershipBlock).toContain('application       MembershipApplication?');
+    expect(membershipBlock).not.toContain('applications      MembershipApplication[]');
   });
 
   it('stores evidence only as opaque private keys with separable byte-deletion metadata', () => {
@@ -234,6 +266,16 @@ describe('Phase 3 Stage 2B.1 application schema review', () => {
     }
     const createdTables = [...sql.matchAll(/CREATE TABLE "([^"]+)"/g)].map((entry) => entry[1]);
     expect(createdTables.sort()).toEqual([...NEW_TABLES].sort());
+    // The only executable statement touching the pre-existing
+    // InstitutionMembership table is the new composite unique index (the
+    // composite FK target); references from other tables do not count.
+    const statements = stripSqlComments(sql);
+    const membershipTargeted = [
+      ...statements.matchAll(/(?:ALTER TABLE|CREATE TABLE|CREATE (?:UNIQUE )?INDEX) "InstitutionMembership/g),
+    ];
+    expect(membershipTargeted).toHaveLength(1);
+    expect(statements).not.toMatch(/ALTER TABLE "InstitutionMembership"/);
+    expect(statements).not.toMatch(/ALTER TABLE "(User|Institution|Department)"/);
   });
 
   it('enforces at most one open application and one active job per application via partial unique indexes', () => {
@@ -264,7 +306,13 @@ describe('Phase 3 Stage 2B.1 application schema review', () => {
     expect(sql).toContain(
       'FOREIGN KEY ("departmentId", "institutionId") REFERENCES "Department"("id", "institutionId")',
     );
-    expect(sql).toContain('REFERENCES "InstitutionMembership"("id") ON DELETE RESTRICT');
+    // The membership link is composite so the membership must belong to the
+    // same user and institution as the application; the single-column
+    // membershipId reference no longer exists.
+    expect(sql).toContain(
+      'FOREIGN KEY ("membershipId", "userId", "institutionId") REFERENCES "InstitutionMembership"("id", "userId", "institutionId") ON DELETE RESTRICT',
+    );
+    expect(sql).not.toContain('"MembershipApplication_membershipId_fkey"');
   });
 });
 
@@ -693,5 +741,123 @@ describeIf('Phase 3 Stage 2B.1 application schema (PostgreSQL)', () => {
       'SUSPENDED',
       'DEACTIVATED',
     ]);
+  });
+
+  it('11. links an application to a membership of its own user and institution', async () => {
+    const student = await createUser('link-valid');
+    const application = await createApplication(student.id, institutionId, departmentId, 'VF21CS011');
+    expect(application.membershipId).toBeNull();
+
+    const membership = await prisma.institutionMembership.create({
+      data: { userId: student.id, institutionId },
+    });
+    const updated = await prisma.membershipApplication.update({
+      where: { id: application.id },
+      data: { membershipId: membership.id },
+    });
+    expect(updated.membershipId).toBe(membership.id);
+
+    // The linkage is visible from the membership side as a one-to-one relation.
+    const withApplication = await prisma.institutionMembership.findUnique({
+      where: { id: membership.id },
+      include: { application: true },
+    });
+    expect(withApplication?.application?.id).toBe(application.id);
+    expect(withApplication?.application?.userId).toBe(student.id);
+    expect(withApplication?.application?.institutionId).toBe(institutionId);
+  });
+
+  it('12. refuses to link an application to another user’s membership', async () => {
+    const applicant = await createUser('link-other-user');
+    const otherUser = await createUser('link-other-user-owner');
+    const application = await createApplication(applicant.id, institutionId, departmentId, 'VF21CS012');
+    const otherMembership = await prisma.institutionMembership.create({
+      data: { userId: otherUser.id, institutionId },
+    });
+
+    const mismatchError = await prisma.membershipApplication
+      .update({ where: { id: application.id }, data: { membershipId: otherMembership.id } })
+      .catch((error: unknown) => error);
+    expect(mismatchError).toMatchObject({ code: 'P2003' });
+
+    const unchanged = await prisma.membershipApplication.findUnique({
+      where: { id: application.id },
+    });
+    expect(unchanged?.membershipId).toBeNull();
+  });
+
+  it('13. refuses to link an application to a membership of another institution', async () => {
+    const student = await createUser('link-other-institution');
+    const application = await createApplication(student.id, institutionId, departmentId, 'VF21CS013');
+    const foreignMembership = await prisma.institutionMembership.create({
+      data: { userId: student.id, institutionId: otherInstitutionId },
+    });
+
+    const mismatchError = await prisma.membershipApplication
+      .update({ where: { id: application.id }, data: { membershipId: foreignMembership.id } })
+      .catch((error: unknown) => error);
+    expect(mismatchError).toMatchObject({ code: 'P2003' });
+
+    const unchanged = await prisma.membershipApplication.findUnique({
+      where: { id: application.id },
+    });
+    expect(unchanged?.membershipId).toBeNull();
+  });
+
+  it('14. refuses to link one membership to multiple applications (one-to-one)', async () => {
+    const student = await createUser('link-once');
+    const membership = await prisma.institutionMembership.create({
+      data: { userId: student.id, institutionId },
+    });
+
+    const first = await createApplication(student.id, institutionId, departmentId, 'VF21CS014');
+    await prisma.membershipApplication.update({
+      where: { id: first.id },
+      data: { membershipId: membership.id },
+    });
+
+    // Terminalize the first application so a second open one is permitted by
+    // the open-application partial unique index; only one-to-one blocks the
+    // shared link below.
+    const terminalized = await prisma.membershipApplication.updateMany({
+      where: { id: first.id, status: 'SUBMITTED' },
+      data: { status: 'REJECTED' },
+    });
+    expect(terminalized.count).toBe(1);
+
+    const second = await createApplication(student.id, institutionId, departmentId, 'VF21CS014-B');
+    const duplicateLinkError = await prisma.membershipApplication
+      .update({ where: { id: second.id }, data: { membershipId: membership.id } })
+      .catch((error: unknown) => error);
+    expect(duplicateLinkError).toMatchObject({ code: 'P2002' });
+
+    const holders = await prisma.membershipApplication.findMany({
+      where: { membershipId: membership.id },
+      select: { id: true },
+    });
+    expect(holders.map((row) => row.id)).toEqual([first.id]);
+    const unlinked = await prisma.membershipApplication.findUnique({ where: { id: second.id } });
+    expect(unlinked?.membershipId).toBeNull();
+  });
+
+  it('15. keeps unlinked applications valid, including several NULL links at once', async () => {
+    const student = await createUser('link-null');
+    const first = await createApplication(student.id, institutionId, departmentId, 'VF21CS015');
+    expect(first.membershipId).toBeNull();
+
+    const withdrawn = await prisma.membershipApplication.updateMany({
+      where: { id: first.id, status: 'SUBMITTED' },
+      data: { status: 'WITHDRAWN' },
+    });
+    expect(withdrawn.count).toBe(1);
+
+    const second = await createApplication(student.id, institutionId, departmentId, 'VF21CS015-B');
+    expect(second.membershipId).toBeNull();
+
+    // Multiple unlinked (NULL membershipId) rows coexist for the same user.
+    const unlinkedCount = await prisma.membershipApplication.count({
+      where: { userId: student.id, membershipId: null },
+    });
+    expect(unlinkedCount).toBe(2);
   });
 });

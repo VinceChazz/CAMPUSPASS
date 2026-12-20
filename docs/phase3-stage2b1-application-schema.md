@@ -20,9 +20,18 @@ verification. It is deliberately separate from `InstitutionMembership`:
   sensitive data: it must never be logged and never exposed in ordinary
   application responses (future API rules).
 - `membershipId` is nullable and set only when a later approval step creates
-  or links the resulting `InstitutionMembership`. The foreign key is
-  `ON DELETE RESTRICT`, so the application-to-membership link can never
-  disappear through a cascading delete.
+  or links the resulting `InstitutionMembership`. The link is a composite
+  foreign key
+  `MembershipApplication(membershipId, userId, institutionId) → InstitutionMembership(id, userId, institutionId)`,
+  so a linked membership is guaranteed to belong to the same user and
+  institution as the application — a membership of another user or
+  institution can never be referenced. The composite unique key
+  `@@unique([membershipId, userId, institutionId])` makes the relation
+  one-to-one (at most one application per membership), while PostgreSQL's
+  default distinct-NULL behaviour keeps any number of unlinked applications
+  (`membershipId` NULL) valid. The foreign key is `ON DELETE RESTRICT`, so
+  the application-to-membership link can never disappear through a
+  cascading delete.
 - `decidedById`/`decidedAt` record the human administrator for human
   decisions; automated decisions are future work and must record their
   provenance explicitly (see `VerificationAttempt`).
@@ -80,11 +89,21 @@ are new PostgreSQL types. No existing enum is altered.
   `MembershipApplication(departmentId, institutionId) → Department(id, institutionId)`
   guarantees a selected department belongs to the selected institution, with
   `departmentId` remaining nullable for institution-wide applications.
+- The composite foreign key
+  `MembershipApplication(membershipId, userId, institutionId) → InstitutionMembership(id, userId, institutionId)`
+  binds a linked membership to the same user and institution as the
+  application. Its target is the new unique key
+  `InstitutionMembership_id_userId_institutionId_key`, and
+  `MembershipApplication_membershipId_userId_institutionId_key` enforces the
+  one-to-one application-to-membership linkage (multiple NULL links remain
+  permitted because PostgreSQL treats NULLs as distinct).
 - Every foreign key added by this stage uses `ON DELETE RESTRICT`, so
   application, evidence, attempt, membership and audit history cannot be
   erased by cascading deletes. The migration is purely additive: it creates
-  five enums and four tables and modifies no existing table, constraint,
-  index or row.
+  five enums, four tables and two new unique indexes — one of which sits on
+  the pre-existing `InstitutionMembership` table purely as the composite
+  foreign-key target — and modifies, removes or rewrites no existing table,
+  constraint, index, enum or row.
 
 ## Security and privacy boundaries
 
@@ -108,10 +127,12 @@ are new PostgreSQL types. No existing enum is altered.
   `docs/fresh-database-install.md` needs no change because it deploys the
   complete migration directory after the Stage 1 bootstrap.
 - Rollback considerations: the migration is additive, so reverting it means
-  dropping only the four new tables and five new enums. That is destructive
-  to any application rows created after deploy and must never be run against
-  a database that has accepted applications without an explicit data review.
-  No rollback migration is provided, by design.
+  dropping only the four new tables, the five new enums and the two new
+  unique indexes (one of which sits on the pre-existing
+  `InstitutionMembership` table as the composite foreign-key target).
+  That is destructive to any application rows created after deploy and must
+  never be run against a database that has accepted applications without an
+  explicit data review. No rollback migration is provided, by design.
 
 ## Testing
 
@@ -133,13 +154,18 @@ npm test -w @campuspass/api -- --runInBand src/phase3-stage2b1-application.integ
 
 The review block asserts enum values (schema ↔ migration cross-check),
 additive-only SQL, both partial unique indexes with their exact predicates,
-Restrict foreign keys, the composite department binding, migration ordering
-and the evidence-privacy invariants. The gated block covers the ten required
-behavioural cases: valid creation, department/institution mismatch rejection,
-nullable department, open-application uniqueness, re-application after a
-terminal state, evidence relationship integrity, attempt history
+Restrict foreign keys, both composite bindings (department and membership),
+the one-to-one linkage keys with NULL links permitted, migration ordering
+and the evidence-privacy invariants. The gated block covers the fifteen
+required behavioural cases: valid creation, department/institution mismatch
+rejection, nullable department, open-application uniqueness, re-application
+after a terminal state, evidence relationship integrity, attempt history
 preservation, job uniqueness/status constraints, membership/user/institution
-deletion restrictions, and Stage 2A constraint/enum intactness.
+deletion restrictions, Stage 2A constraint/enum intactness, and the five
+membership-linkage cases — linking to a membership of the same user and
+institution, refusing another user's membership, refusing another
+institution's membership, refusing a second application for one membership,
+and keeping unlinked (NULL) applications valid.
 
 ## Limitations (remaining work)
 

@@ -1,8 +1,10 @@
 -- Phase 3 Stage 2B.1: student membership application and evidence schema.
 --
 -- Additive only: five new enums, four new tables, their indexes and their
--- foreign keys. No existing table, enum, constraint, index or row is
--- modified, and no historical migration is edited. The new tables are
+-- foreign keys, plus one new unique index on the existing
+-- InstitutionMembership table (the composite foreign-key target below).
+-- No existing table, enum, constraint, index or row is modified or
+-- removed, and no historical migration is edited. The new tables are
 -- created empty, so the composite department foreign key needs no data
 -- preflight (unlike the Stage 2A integrity migration, which guarded rows
 -- that already existed).
@@ -121,6 +123,20 @@ CREATE INDEX "VerificationJob_applicationId_idx" ON "VerificationJob"("applicati
 -- CreateIndex
 CREATE INDEX "VerificationJob_status_runAfter_idx" ON "VerificationJob"("status", "runAfter");
 
+-- Composite unique key on the existing InstitutionMembership table. It is
+-- the exact foreign-key target that ties a linked membership to the same
+-- user and institution as the application, and it is additive only: the
+-- primary key on ("id") and every Stage 2A constraint remain untouched.
+CREATE UNIQUE INDEX "InstitutionMembership_id_userId_institutionId_key"
+  ON "InstitutionMembership"("id", "userId", "institutionId");
+
+-- One-to-one application-to-membership linkage: at most one application may
+-- reference a given membership. PostgreSQL treats NULLs as distinct by
+-- default (no NULLS NOT DISTINCT), so any number of unlinked applications
+-- with membershipId = NULL remains valid.
+CREATE UNIQUE INDEX "MembershipApplication_membershipId_userId_institutionId_key"
+  ON "MembershipApplication"("membershipId", "userId", "institutionId");
+
 -- At most one simultaneously open application per user and institution.
 -- Terminal statuses (APPROVED, REJECTED, WITHDRAWN) are excluded, so a
 -- finished application never blocks a later re-application and history is
@@ -150,7 +166,7 @@ ALTER TABLE "MembershipApplication" ADD CONSTRAINT "MembershipApplication_depart
 ALTER TABLE "MembershipApplication" ADD CONSTRAINT "MembershipApplication_decidedById_fkey" FOREIGN KEY ("decidedById") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "MembershipApplication" ADD CONSTRAINT "MembershipApplication_membershipId_fkey" FOREIGN KEY ("membershipId") REFERENCES "InstitutionMembership"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "MembershipApplication" ADD CONSTRAINT "MembershipApplication_membershipId_userId_institutionId_fkey" FOREIGN KEY ("membershipId", "userId", "institutionId") REFERENCES "InstitutionMembership"("id", "userId", "institutionId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "ApplicationEvidence" ADD CONSTRAINT "ApplicationEvidence_applicationId_fkey" FOREIGN KEY ("applicationId") REFERENCES "MembershipApplication"("id") ON DELETE RESTRICT ON UPDATE CASCADE;

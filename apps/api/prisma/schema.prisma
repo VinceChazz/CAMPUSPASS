@@ -218,8 +218,10 @@ model InstitutionMembership {
   verifiedBy        User?                   @relation("MembershipVerifiedBy", fields: [verifiedById], references: [id], onDelete: Restrict)
   rejectedBy        User?                   @relation("MembershipRejectedBy", fields: [rejectedById], references: [id], onDelete: Restrict)
   revokedBy         User?                   @relation("MembershipRevokedBy", fields: [revokedById], references: [id], onDelete: Restrict)
-  applications      MembershipApplication[]
+  // One-to-one: at most one application may reference a given membership.
+  application       MembershipApplication?
 
+  @@unique([id, userId, institutionId])
   @@index([userId, institutionId, status])
   @@index([institutionId, status])
   @@index([departmentId])
@@ -494,8 +496,12 @@ model MembershipApplication {
   decidedAt       DateTime?
   decidedById     String?           @db.Uuid
   // Set only when an approval step later creates/links the membership.
-  // onDelete: Restrict — the application-to-membership link must never
-  // disappear through a cascading delete.
+  // Composite FK (membershipId, userId, institutionId) -> Membership(id,
+  // userId, institutionId) guarantees the linked membership belongs to the
+  // same user and institution as the application; the matching composite
+  // unique key enforces one application per membership while still allowing
+  // many unlinked (NULL) applications. onDelete: Restrict — the
+  // application-to-membership link must never disappear through a cascade.
   membershipId    String?           @db.Uuid
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
@@ -504,11 +510,12 @@ model MembershipApplication {
   // Composite FK guarantees the department belongs to the selected institution.
   department      Department?       @relation(fields: [departmentId, institutionId], references: [id, institutionId], onDelete: Restrict)
   decidedBy       User?             @relation("ApplicationDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
-  membership      InstitutionMembership? @relation(fields: [membershipId], references: [id], onDelete: Restrict)
+  membership      InstitutionMembership? @relation(fields: [membershipId, userId, institutionId], references: [id, userId, institutionId], onDelete: Restrict)
   evidence        ApplicationEvidence[]
   attempts        VerificationAttempt[]
   jobs            VerificationJob[]
 
+  @@unique([membershipId, userId, institutionId])
   @@index([userId, institutionId, status])
   @@index([status, submittedAt])
   @@index([institutionId, status])
