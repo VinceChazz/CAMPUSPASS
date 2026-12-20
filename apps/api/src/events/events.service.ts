@@ -185,7 +185,7 @@ export class EventsService {
 
     if (where.status) {
       values.push(where.status);
-      conditions.push(`e."status" = $${values.length}`);
+      conditions.push(`e."status" = $${values.length}::"EventStatus"`);
     }
     if (where.featured) {
       conditions.push(`e."featured" = true`);

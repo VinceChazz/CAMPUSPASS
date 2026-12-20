@@ -40,6 +40,28 @@ function cookieValue(setCookie: string[] | undefined, name: string): string {
   return match ? match.split(';')[0].slice(name.length + 1) : '';
 }
 
+async function cleanupCreatedUsers(prisma: PrismaService, createdUserIds: string[]): Promise<void> {
+  if (!createdUserIds.length) return;
+
+  // Registration starts email-token creation asynchronously. Wait for that
+  // work to finish before deleting the scoped users and their tokens.
+  await new Promise((resolve) => setTimeout(resolve, 500));
+
+  const deadline = Date.now() + 2_000;
+  while (Date.now() < deadline) {
+    await prisma.emailVerificationToken.deleteMany({
+      where: { userId: { in: createdUserIds } },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const remaining = await prisma.emailVerificationToken.count({
+      where: { userId: { in: createdUserIds } },
+    });
+    if (!remaining) break;
+  }
+
+  await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+}
+
 describeIf('Authentication and sessions (PostgreSQL)', () => {
   const previousWebUrl = process.env.WEB_URL;
   let app: NestExpressApplication;
@@ -75,9 +97,12 @@ describeIf('Authentication and sessions (PostgreSQL)', () => {
   });
 
   afterAll(async () => {
-    if (createdUserIds.length) await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
-    await app.close();
-    process.env.WEB_URL = previousWebUrl;
+    try {
+      await cleanupCreatedUsers(prisma, createdUserIds);
+    } finally {
+      await app.close();
+      process.env.WEB_URL = previousWebUrl;
+    }
   });
 
   describe('web cookie sessions', () => {
@@ -261,6 +286,14 @@ describeIf('Authentication rate limits (PostgreSQL)', () => {
   beforeAll(async () => {
     app = await buildApp();
     http = app.getHttpServer();
+  });
+
+  afterAll(async () => {
+    try {
+      await cleanupCreatedUsers(app.get(PrismaService), createdUserIds);
+    } finally {
+      await app.close();
+    }
   });
 
   // Runs `fn` against an app whose trusted-proxy list is `trusted`, then restores the env.

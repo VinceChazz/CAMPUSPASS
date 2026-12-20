@@ -9,6 +9,7 @@ import { LoginLockout } from './login-lockout';
 import { AccessController } from './access.controller';
 import { AuthGuard } from './auth.guard';
 import { RolesGuard } from './roles.guard';
+import { EmailVerificationService } from './email-verification.service';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { RolesGuard } from './roles.guard';
   providers: [
     AuthService,
     AccountService,
+    EmailVerificationService,
     AuthGuard,
     RolesGuard,
     { provide: LoginLockout, useFactory: () => new LoginLockout() },

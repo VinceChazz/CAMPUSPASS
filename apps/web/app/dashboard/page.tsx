@@ -127,6 +127,14 @@ export default function StudentDashboardPage() {
         </div>
       </section>
 
+      <section className="section" style={{ paddingBottom: 0 }}>
+        <div className="container">
+          <Link href="/dashboard/membership" className="surface-card" style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:20,textDecoration:'none'}}>
+            <span><strong>Student membership verification</strong><br/><small className="muted">Apply, upload identity evidence, and track institutional review.</small></span><span aria-hidden>→</span>
+          </Link>
+        </div>
+      </section>
+
       <section className="section" style={{ paddingBottom: 20 }}>
         <div className="container stack">
           <div className="stat-grid">
