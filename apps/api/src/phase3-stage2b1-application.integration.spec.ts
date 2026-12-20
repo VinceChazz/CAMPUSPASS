@@ -696,7 +696,7 @@ describeIf('Phase 3 Stage 2B.1 application schema (PostgreSQL)', () => {
 
   it('10. leaves every existing Stage 2A constraint and membership status intact', async () => {
     const constraints = await prisma.$queryRaw<Array<{ conname: string }>>`
-      SELECT conname FROM pg_constraint
+      SELECT conname::text AS conname FROM pg_constraint
       WHERE conname IN (
         'InstitutionMembership_state_check',
         'InstitutionMembership_departmentId_institutionId_fkey',
@@ -714,7 +714,7 @@ describeIf('Phase 3 Stage 2B.1 application schema (PostgreSQL)', () => {
     );
 
     const indexes = await prisma.$queryRaw<Array<{ indexname: string }>>`
-      SELECT indexname FROM pg_indexes
+      SELECT indexname::text AS indexname FROM pg_indexes
       WHERE indexname IN (
         'InstitutionMembership_current_unique',
         'MembershipApplication_open_unique',
@@ -730,7 +730,7 @@ describeIf('Phase 3 Stage 2B.1 application schema (PostgreSQL)', () => {
     );
 
     const membershipStatuses = await prisma.$queryRaw<Array<{ value: string }>>`
-      SELECT unnest(enum_range(NULL::"MembershipStatus")) AS value
+      SELECT unnest(enum_range(NULL::"MembershipStatus"))::text AS value
     `;
     expect(membershipStatuses.map((row) => row.value)).toEqual([
       'PENDING',
