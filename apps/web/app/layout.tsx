@@ -9,6 +9,7 @@ export const metadata: Metadata = {
   title: 'CampusPass — College events, made easy',
   description:
     'Discover fests, hackathons, workshops and talks on your campus. CampusPass is the college event ticketing and management platform.',
+  referrer: 'no-referrer',
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

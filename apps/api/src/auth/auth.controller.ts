@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Header, HttpCode, Post, Res, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
+import { EmailVerificationService } from './email-verification.service';
 import type { Response } from 'express';
 import { AccountService } from './account.service';
 import { AuthService, AuthSession } from './auth.service';
@@ -15,6 +16,10 @@ class RegisterDto {
   @IsString() @MinLength(2) @MaxLength(80) name!: string;
   // bcrypt only uses the first 72 bytes; the upper bound prevents hashing very large inputs.
   @IsString() @MinLength(8) @MaxLength(72) password!: string;
+}
+
+class EmailVerificationDto {
+  @IsString() @MinLength(20) @MaxLength(128) token!: string;
 }
 
 class LoginDto {
@@ -49,6 +54,7 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly accounts: AccountService,
+    private readonly emailVerification: EmailVerificationService,
   ) {}
 
   @Post('register')
@@ -57,6 +63,7 @@ export class AuthController {
   @Header('Cache-Control', 'no-store')
   async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) res: Response) {
     const session = await this.auth.register(dto);
+    void this.emailVerification.request(session.user.id).catch(() => undefined);
     attachWebSession(res, session);
     return { user: session.user };
   }
@@ -75,8 +82,10 @@ export class AuthController {
   @Throttle(REGISTER_LIMIT)
   @SkipCsrf()
   @Header('Cache-Control', 'no-store')
-  mobileRegister(@Body() dto: RegisterDto) {
-    return this.auth.register(dto);
+  async mobileRegister(@Body() dto: RegisterDto) {
+    const session = await this.auth.register(dto);
+    void this.emailVerification.request(session.user.id).catch(() => undefined);
+    return session;
   }
 
   @Post('mobile/login')
@@ -94,6 +103,23 @@ export class AuthController {
   me(@CurrentUser() user: { sub: string }) {
     return this.auth.currentUser(user.sub).then((account) => ({ user: account }));
   }
+
+  @Get('email-verification/status')
+  @UseGuards(AuthGuard)
+  @Header('Cache-Control', 'no-store')
+  emailStatus(@CurrentUser() user: { sub: string }) { return this.emailVerification.status(user.sub); }
+
+  @Post('email-verification/request')
+  @UseGuards(AuthGuard)
+  @Throttle({ default: { limit: 3, ttl: 60 * 60 * 1000 } })
+  @Header('Cache-Control', 'no-store')
+  requestEmailVerification(@CurrentUser() user: { sub: string }) { return this.emailVerification.request(user.sub); }
+
+  @Post('email-verification/confirm')
+  @SkipCsrf()
+  @Throttle({ default: { limit: 10, ttl: 60 * 60 * 1000 } })
+  @Header('Cache-Control', 'no-store')
+  confirmEmailVerification(@Body() dto: EmailVerificationDto) { return this.emailVerification.confirm(dto.token); }
 
   /** Clears this browser's session cookies. Other devices' tokens remain valid until they expire or logout-all is used. */
   @Post('logout')

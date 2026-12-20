@@ -139,6 +139,7 @@ model User {
   id                     String                  @id @default(uuid()) @db.Uuid
   email                  String                  @unique
   passwordHash           String
+  emailVerifiedAt        DateTime?
   createdAt              DateTime                @default(now())
   updatedAt              DateTime                @updatedAt
   profile                UserProfile?
@@ -155,6 +156,8 @@ model User {
   revokedMemberships     InstitutionMembership[] @relation("MembershipRevokedBy")
   membershipApplications MembershipApplication[] @relation("ApplicationUser")
   decidedApplications    MembershipApplication[] @relation("ApplicationDecidedBy")
+  institutionAdminScopes InstitutionAdminScope[]
+  emailVerificationTokens EmailVerificationToken[]
 }
 
 model Institution {
@@ -171,6 +174,8 @@ model Institution {
   departments     Department[]
   events          Event[]
   membershipApplications MembershipApplication[]
+  adminScopes      InstitutionAdminScope[]
+  verificationProviders InstitutionalProviderConfig[]
 
   @@index([active])
 }
@@ -572,6 +577,48 @@ model VerificationAttempt {
 
 // Database-backed job queue for a later PR (FOR UPDATE SKIP LOCKED
 // processing). PR 1 only creates the table; no workers run yet.
+model EmailVerificationToken {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String   @db.Uuid
+  tokenHash  String   @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, expiresAt])
+}
+
+model InstitutionAdminScope {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String      @db.Uuid
+  institutionId String      @db.Uuid
+  createdAt     DateTime    @default(now())
+  user          User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  institution   Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, institutionId])
+  @@index([institutionId])
+}
+
+model InstitutionalProviderConfig {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  institutionId String      @db.Uuid
+  providerKey   String
+  enabled       Boolean     @default(false)
+  authorized    Boolean     @default(false)
+  policyVersion String      @default("stage2b-v1")
+  timeoutMs     Int         @default(5000)
+  maxRetries    Int         @default(3)
+  configuration Json?
+  updatedAt     DateTime    @updatedAt
+  createdAt     DateTime    @default(now())
+  institution   Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+
+  @@unique([institutionId, providerKey])
+  @@index([enabled, authorized])
+}
+
 model VerificationJob {
   id            String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   applicationId String                @db.Uuid

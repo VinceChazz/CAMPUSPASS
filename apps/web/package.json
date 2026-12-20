@@ -6,7 +6,7 @@
     "dev": "node server.mjs dev",
     "build": "next build",
     "start": "node server.mjs start",
-    "test": "node --test server/client-ip.test.mjs lib/dashboard-routing.test.mjs lib/event-management.test.mjs"
+    "test": "node --test server/client-ip.test.mjs lib/dashboard-routing.test.mjs lib/event-management.test.mjs lib/membership-verification.test.mjs"
   },
   "dependencies": {
     "next": "^15.5.31",

@@ -162,11 +162,13 @@ Database connectivity integration test (requires working PostgreSQL and a genera
 
 ## Security audit note
 
-The initial lockfile reported 61 advisories. A non-forced `npm audit fix` and a tested Next.js 15.x upgrade were applied; the latest audit snapshot still reports 74 advisory records (1 critical, 17 high, 53 moderate, 3 low), many transitive and overlapping. Remaining direct findings include Nest CLI/common/core/platform, Expo, Jest, Next, Prisma, React Native and ts-jest. Most suggested fixes require framework/SDK major upgrades, so `npm audit fix --force` was intentionally not used. See `docs/security-audit.md` for details and remediation recommendations. Do not deploy publicly until these findings are triaged and addressed.
+The initial lockfile reported 61 advisories. A non-forced `npm audit fix` and a tested Next.js 15.x upgrade were applied; the latest audit snapshot still reports 75 advisory records (1 critical, 17 high, 54 moderate, 3 low), many transitive and overlapping. Remaining direct findings include Nest CLI/common/core/platform, Expo, Jest, Next, Prisma, React Native and ts-jest. Most suggested fixes require framework/SDK major upgrades, so `npm audit fix --force` was intentionally not used. See `docs/security-audit.md` for details and remediation recommendations. Do not deploy publicly until these findings are triaged and addressed.
 
 ## Deployment
 
 **Verification builds without touching the production build:** set `NEXT_DIST_DIR=<directory>` before `npm run dev -w @campuspass/web` or `npm run build -w @campuspass/web`. The default is `.next`. A non-default directory makes Next rewrite `apps/web/tsconfig.json` and `apps/web/next-env.d.ts`, so revert those two files afterwards (`git checkout -- apps/web/tsconfig.json apps/web/next-env.d.ts`) and delete the directory.
 
 
-Production requires managed PostgreSQL, strong secret management, HTTPS, restricted CORS, backups, monitoring, object storage, email and validated payment webhooks. Razorpay is not implemented; keep any merchant account in test mode. Complete remaining booking, payment, digital-ticket, staff-scanner and mobile phases before release. See `docs/architecture.md` and `docs/launch-checklist.md`.
+Stage 2B identity and membership verification, private evidence storage, worker operation, deployment setup, retention, reviewer scope provisioning and the future authorized provider contract are documented in `docs/phase3-stage2b-identity-verification.md`. No VFSTR roster or integration is included; manual review is the working fallback.
+
+Production requires managed PostgreSQL, strong secret management, HTTPS, restricted CORS, backups, monitoring, private shared evidence storage, SMTP and validated payment webhooks. Razorpay is not implemented; keep any merchant account in test mode. Complete remaining booking, payment, digital-ticket, staff-scanner and mobile phases before release. See `docs/architecture.md` and `docs/launch-checklist.md`.

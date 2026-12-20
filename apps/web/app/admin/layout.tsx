@@ -57,6 +57,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         {navItem('/admin', 'Overview', '📊')}
         {navItem('/admin/events', 'All events', '🎪')}
         {navItem('/admin/events/new', 'Create event', '＋')}
+        {navItem('/admin/membership-applications', 'Membership review', '🎓')}
         <div className="side-label">Back to</div>
         <Link href="/events">
           <span aria-hidden>🌍</span> Public site
