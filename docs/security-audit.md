@@ -1,55 +1,55 @@
-# Dependency security review (Phase 1.1)
+﻿# Dependency security audit (PR #11 / `c08da0d`)
 
-## Remediation update — PR #11 security correction
+## Scope and evidence
 
-The dependency remediation completed on 2026-12-20 produced the following production audit state:
+- Date (local): 2026-12-20 14:34:46 +05:30
+- Branch/commit audited: `arena/907d836e-campuspass` / `c08da0dfc97416aad7dd00e22a3f2e2a691944ef` (PR #11 head)
+- Lockfile inspected: `package-lock.json` at the same commit (lockfileVersion 3)
+- Commands run (repo root, against committed lockfile; no dependency changes made):
+  - `npm audit --json` (exit code 1 because advisories exist)
+  - `npm audit --omit=dev --json` (exit code 1 because advisories exist)
 
-- Critical: 0
-- High: 0
-- Moderate: 41
-- Low: 0
+## Exact audit totals (reproduced)
 
-Key remediations:
+| Scope | Total advisories | Critical | High | Moderate | Low | Info |
+|---|---:|---:|---:|---:|---:|---:|
+| Full (`npm audit`) | 54 | 0 | 0 | 54 | 0 | 0 |
+| Production-only (`npm audit --omit=dev`) | 41 | 0 | 0 | 41 | 0 | 0 |
 
-- `tar` is overridden to 8.1.10 through the Expo build chain.
-- `@xmldom/xmldom` is overridden to 0.9.12.
-- `body-parser` is pinned to 1.20.9 and `multer` to 2.5.0, including a package-scoped override for `@nestjs/platform-express`.
-- `postcss` is overridden to 8.5.35.
-- `image-size` is overridden to 2.4.0.
-- Prisma CLI/client are aligned to 6.12.0 outside the affected advisory range; the repository's existing schema and engine configuration are retained.
-- Runtime Nest packages remain on the compatible 10.4.22 line. The Nest CLI is updated independently to 11.0.24 for build tooling.
-- Expo remains on SDK 52 with React Native 0.76.9 and compatible mobile web runtime packages.
+npm audit metadata (both reports): prod 1079, dev 426, optional 86, peer 62, total 1617 dependencies.
 
-The remaining 41 moderate advisories are primarily transitive Expo/React Native build tooling and test-tool chains. No critical or high production advisories remain in the final `npm audit --omit=dev` report. Moderate advisories require continued monitoring and future coordinated SDK/toolchain upgrades.
+> Note: npm audit counts advisory entries (not unique CVEs/root causes). Counts can overlap across dependency chains.
 
-## Summary
+## Production-only affected packages (41 moderate, 0 critical/high/low)
 
-Baseline `npm install` audit reported 61 entries: 3 low, 39 moderate, 17 high, 2 critical. After lockfile refresh and upgrading Next.js from 14.x to 15.5.31 with successful web build, current `npm audit --json` reports 75 advisory records: **3 low, 54 moderate, 17 high, 1 critical** (final run on 2026-12-20). npm advisory counts are per affected package, not unique root causes; overlapping dependency chains mean counts differ from unique vulnerabilities. `npm audit fix` was attempted without `--force`; a forced major rewrite was deliberately avoided.
+All production-only advisories are moderate.
 
-## Direct dependency exposure reported by npm
+Affected packages (`npm audit --omit=dev --json`): `@expo/bunyan`, `@expo/cli`, `@expo/config`, `@expo/config-plugins`, `@expo/metro-config`, `@expo/prebuild-config`, `@expo/rudder-sdk-node`, `@jest/transform`, `@nestjs/cli`, `@nestjs/common`, `@nestjs/core`, `@nestjs/platform-express`, `@nestjs/testing`, `@react-native/babel-plugin-codegen`, `@react-native/babel-preset`, `@react-native/codegen`, `@react-native/community-cli-plugin`, `@react-native/dev-middleware`, `@react-native/metro-babel-transformer`, `babel-jest`, `babel-plugin-istanbul`, `babel-preset-expo`, `cacache`, `chromium-edge-launcher`, `del`, `expo`, `expo-asset`, `expo-constants`, `file-type`, `glob`, `jscodeshift`, `minimatch`, `qs`, `react-native`, `rimraf`, `sucrase`, `temp`, `tempy`, `test-exclude`, `uuid`, `xcode`.
 
-| Direct package | Severity | Current safe fix indication | Action |
-|---|---:|---|---|
-| `@nestjs/cli` | High | Nest CLI 12 (major) | Not upgraded; requires Nest tooling major migration. |
-| `@nestjs/common` | Moderate | In-range fix indicated | Current Nest 10 package is affected through `file-type`; should update when compatible release is confirmed. |
-| `@nestjs/core` | Moderate | Nest 12.7.x (major) | Not upgraded; major framework migration requires compatibility/test work. |
-| `@nestjs/platform-express` | High | Nest 12.7.x (major) | Not upgraded; audit traces body-parser/multer and core. |
-| `expo` | High | Expo 58 (major SDK) | Not upgraded; it implies coordinated Expo/RN/React Native native module changes. |
-| `jest` | Moderate | Jest 30.4.2 (major from installed 30.5.x per registry report) | Test toolchain upgrade deferred to keep ts-jest/test behavior validated. |
-| `next` | Moderate | Next 16.5.3 (major) | Upgraded from 14 to 15.5.31; current audit still flags this and requests Next 16. |
-| `prisma` | High | npm reports a non-major fix | Current Prisma CLI is 6.19.x due its semver range; fix could not be validated because Prisma engine download was blocked. |
-| `react-native` | Moderate | 0.89.1 (major) | Not upgraded; coordinated Expo SDK/native change needed. |
-| `ts-jest` | Moderate | Suggested ts-jest 29.1.2 | Audit's suggested version is older than current; no blind downgrade applied. |
+### Exposure classification
 
-Transitive high/critical findings include `tar` (critical; Expo CLI chain), `@xmldom/xmldom`, `body-parser`, `multer`, `postcss`, `glob`, `cacache`, `tmp`, and Prisma config dependencies. Multiple medium/low findings include `uuid`, `qs`, `picomatch`, Jest internals and Expo/React Native packages. Use `npm audit --json` with the committed lockfile to refresh exact advisory URLs and dependency paths at remediation time.
+- **API runtime/transitive (moderate):** `@nestjs/common`, `@nestjs/core`, `@nestjs/platform-express`, `@nestjs/testing`, `@nestjs/cli` (build/tooling present in dependency graph), `file-type` (Nest transitive), `qs` (transitive). These are in the server dependency graph. Reported issues are moderate transitive advisories; no critical/high runtime advisory was reproduced. Exposure is limited by server-side validation/auth and normal input handling, but patching is still required.
+- **Mobile/Expo/React Native toolchain & build graph (moderate):** `expo`, `react-native`, `@expo/*`, `@react-native/*`, `babel-*`, `sucrase`, `xcode`, `chromium-edge-launcher`, `@expo/rudder-sdk-node`, `@expo/bunyan`, `uuid`, `temp`, `tempy`, `del`, `rimraf`, `cacache`, `glob`, `minimatch`, `jscodeshift`, `test-exclude`. Primarily build/dev/CLI/bundling exposure; some packages are included in the production dependency graph by the Expo/RN ecosystem. Risk is highest in developer/CI environments and when processing untrusted inputs during build.
+- **Full-audit-only (not in prod-only) moderate advisories:** the 13 additional advisories in the full audit are dev/test-tooling chain entries; they affect developer/CI environments, not deployed production runtime.
 
-## Remediation and risk
+## Remediation already applied (present in lockfile)
 
-- Upgraded Next.js to 15.5.31 and verified a production build; this reduced the critical count from two to one but Next remains flagged by the current advisory database.
-- No `npm audit fix --force` was used. Expo, React Native, Nest 12, and Next 16 upgrades are major migrations and need platform-specific regression testing.
-- Do not treat dev-only reachability as zero risk: install/build tooling vulnerabilities can affect CI/developer machines. Keep CI dependencies pinned, use trusted lockfile installs, and avoid processing untrusted archives.
-- Before production, schedule coordinated major upgrades for Next/Nest/Expo, then rerun audit, API/web/mobile builds and platform tests. Do not release while critical/high findings remain without documented risk acceptance and mitigation.
+- `tar` overridden/pinned to 8.1.10 (Expo build chain)
+- `@xmldom/xmldom` overridden to 0.9.12
+- `body-parser` pinned to 1.20.9 and `multer` to 2.5.0 (including `@nestjs/platform-express` override)
+- `postcss` overridden to 8.5.35
+- `image-size` overridden to 2.4.0
+- Prisma CLI/client aligned at 6.12.0
+- Nest runtime kept on 10.4.22 line; Nest CLI updated independently
 
-## Validation constraints
+## Remaining moderate advisories — realistic remediation plan
 
-The workspace has no Docker executable, local PostgreSQL server, or network access to `binaries.prisma.sh`. Prisma CLI `validate` and `generate` could not download the native schema/query engine, and no migrations or live DB tests were run. Prisma's bundled WASM DMMF parser validated the current schema and the official Prisma client generator completed via local Prisma internals with downloads disabled; the API build and unit tests passed with that generated client. No disposable database was created or cleaned up. Expo doctor/mobile native validation was not run.
+1. **Nest 10.x transitive advisories (`@nestjs/common/core/platform-express/cli/testing`, `file-type`)**: plan a tested Nest 12 migration (major). Validate auth, validation pipes, multipart/body parsing, and the full API test suite before/after. Do not force-upgrade blindly.
+2. **Expo SDK 52 / React Native 0.76 ecosystem (`expo`, `react-native`, `@expo/*`, `@react-native/*`, `glob/minimatch/cacache/uuid/qs` chains)**: remediate via a coordinated Expo SDK + React Native upgrade (major). Requires mobile regression and native build verification.
+3. **Transitive `qs` / `minimatch` / `glob` chains**: reduce by upgrading the parent ecosystems above; avoid broad `npm audit fix --force` which can introduce breaking major changes.
+4. **Operational controls until upgrades land**: keep lockfile pinned, use trusted registries/CI, avoid processing untrusted archives/inputs in build tooling, run `npm audit --omit=dev` before releases, and track upstream patched releases.
+
+## Validation notes
+
+- Audit reproduced from the committed lockfile at `c08da0d` in an isolated validation worktree; no dependencies were upgraded.
+- No critical or high advisories were reproduced in full or production-only audits.
