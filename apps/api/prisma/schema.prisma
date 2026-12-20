@@ -79,6 +79,62 @@ enum ScanResult {
   WRONG_EVENT
 }
 
+// Phase 3 Stage 2B.1 — student membership applications.
+// Application status is deliberately separate from MembershipStatus.
+// No DRAFT state: an application is created only when it is submitted.
+enum ApplicationStatus {
+  SUBMITTED
+  PROCESSING
+  NEEDS_RESUBMISSION
+  REVIEW_REQUIRED
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+// Processing state of one evidence file. Physical byte deletion and
+// metadata retention are separable: DELETED keeps the metadata row.
+enum EvidenceStatus {
+  UPLOADED
+  SCAN_PENDING
+  SCAN_FAILED
+  READY
+  EXTRACTED
+  EXTRACTION_FAILED
+  DELETED
+}
+
+// Where a verification attempt got its data. OCR alone is never
+// authoritative institutional confirmation.
+enum VerificationSourceKind {
+  INSTITUTIONAL_API
+  ROSTER_IMPORT
+  DOCUMENT_OCR
+  DOCUMENT_QR
+  ADMIN_REVIEW
+}
+
+// SOURCE_UNAVAILABLE records outages separately from confirmed NO_MATCH.
+enum VerificationOutcome {
+  MATCH
+  NO_MATCH
+  INCONCLUSIVE
+  SOURCE_UNAVAILABLE
+  INVALID_EVIDENCE
+  SKIPPED
+}
+
+// Lifecycle of a queued background job (processed in a later PR).
+enum VerificationJobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  RETRY_WAIT
+  FAILED
+  DEAD_LETTER
+  CANCELLED
+}
+
 model User {
   id                     String                  @id @default(uuid()) @db.Uuid
   email                  String                  @unique
@@ -97,6 +153,8 @@ model User {
   verifiedMemberships    InstitutionMembership[] @relation("MembershipVerifiedBy")
   rejectedMemberships    InstitutionMembership[] @relation("MembershipRejectedBy")
   revokedMemberships     InstitutionMembership[] @relation("MembershipRevokedBy")
+  membershipApplications MembershipApplication[] @relation("ApplicationUser")
+  decidedApplications    MembershipApplication[] @relation("ApplicationDecidedBy")
 }
 
 model Institution {
@@ -112,6 +170,7 @@ model Institution {
   memberships     InstitutionMembership[]
   departments     Department[]
   events          Event[]
+  membershipApplications MembershipApplication[]
 
   @@index([active])
 }
@@ -127,6 +186,7 @@ model Department {
   updatedAt     DateTime                @updatedAt
   institution   Institution             @relation(fields: [institutionId], references: [id], onDelete: Restrict)
   memberships  InstitutionMembership[]
+  membershipApplications MembershipApplication[]
 
   @@unique([institutionId, code])
   @@unique([id, institutionId])
@@ -158,6 +218,7 @@ model InstitutionMembership {
   verifiedBy        User?                   @relation("MembershipVerifiedBy", fields: [verifiedById], references: [id], onDelete: Restrict)
   rejectedBy        User?                   @relation("MembershipRejectedBy", fields: [rejectedById], references: [id], onDelete: Restrict)
   revokedBy         User?                   @relation("MembershipRevokedBy", fields: [revokedById], references: [id], onDelete: Restrict)
+  applications      MembershipApplication[]
 
   @@index([userId, institutionId, status])
   @@index([institutionId, status])
@@ -404,4 +465,124 @@ model AuditLog {
   actor      User?    @relation(fields: [actorId], references: [id])
 
   @@index([entityType, entityId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3 Stage 2B.1 — Student membership applications (schema foundation).
+//
+// Applications are append-only history and are kept strictly separate from
+// InstitutionMembership: an application never carries membership status, and
+// a membership row is only ever created by a later, separate approval step.
+// Every foreign key on this aggregate uses Restrict so application, evidence,
+// attempt, membership and audit history cannot be erased by cascading deletes.
+// Evidence bytes are never stored here: ApplicationEvidence holds only an
+// opaque private-storage key (public evidence URLs are forbidden).
+// ---------------------------------------------------------------------------
+
+model MembershipApplication {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String            @db.Uuid
+  institutionId   String            @db.Uuid
+  departmentId    String?           @db.Uuid
+  // Institutional student identifier submitted by the applicant. Sensitive:
+  // never log it and never expose it in ordinary application responses.
+  studentId       String
+  status          ApplicationStatus @default(SUBMITTED)
+  submissionCount Int               @default(1)
+  submittedAt     DateTime          @default(now())
+  lastSubmittedAt DateTime          @default(now())
+  decidedAt       DateTime?
+  decidedById     String?           @db.Uuid
+  // Set only when an approval step later creates/links the membership.
+  // onDelete: Restrict — the application-to-membership link must never
+  // disappear through a cascading delete.
+  membershipId    String?           @db.Uuid
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  user            User              @relation("ApplicationUser", fields: [userId], references: [id], onDelete: Restrict)
+  institution     Institution       @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+  // Composite FK guarantees the department belongs to the selected institution.
+  department      Department?       @relation(fields: [departmentId, institutionId], references: [id, institutionId], onDelete: Restrict)
+  decidedBy       User?             @relation("ApplicationDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
+  membership      InstitutionMembership? @relation(fields: [membershipId], references: [id], onDelete: Restrict)
+  evidence        ApplicationEvidence[]
+  attempts        VerificationAttempt[]
+  jobs            VerificationJob[]
+
+  @@index([userId, institutionId, status])
+  @@index([status, submittedAt])
+  @@index([institutionId, status])
+  @@index([departmentId, institutionId])
+}
+
+model ApplicationEvidence {
+  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  applicationId String         @db.Uuid
+  // Opaque private-storage identifier (e.g. ev/<uuid>). Never a URL, never
+  // an original filename, never derived from personal data.
+  storageKey    String
+  contentType   String
+  sizeBytes     Int
+  sha256        String
+  evidenceType  MembershipEvidenceType
+  status        EvidenceStatus @default(UPLOADED)
+  uploadedAt    DateTime       @default(now())
+  // Set when retention cleanup removes the stored bytes; the metadata row
+  // itself is retained permanently for auditability.
+  deletedAt     DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  application   MembershipApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+
+  @@index([applicationId])
+  @@index([status])
+}
+
+// One row per source invocation, append-only: earlier outcomes are never
+// overwritten, including failed and outage attempts.
+model VerificationAttempt {
+  id              String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  applicationId   String                @db.Uuid
+  sourceKind      VerificationSourceKind
+  // Opaque institutional source reference (request id or roster import batch).
+  sourceRef       String?
+  outcome         VerificationOutcome
+  // Structured, machine-readable reason codes — never free-text PII.
+  reasonCodes     String[]
+  // Minimized match fields only (normalized identifiers/names/status).
+  // Never full OCR output or ID-card contents.
+  extractedFields Json?
+  attemptNo       Int
+  // Version of the decision policy that interpreted this attempt.
+  policyVersion   String
+  startedAt       DateTime
+  completedAt     DateTime?
+  createdAt       DateTime              @default(now())
+  application     MembershipApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+
+  @@index([applicationId, createdAt])
+}
+
+// Database-backed job queue for a later PR (FOR UPDATE SKIP LOCKED
+// processing). PR 1 only creates the table; no workers run yet.
+model VerificationJob {
+  id            String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  applicationId String                @db.Uuid
+  // Kind of work requested (e.g. DOCUMENT_ANALYSIS, INSTITUTIONAL_LOOKUP).
+  // A raw string so job kinds can evolve without enum churn; the worker PR
+  // defines the canonical value set.
+  attemptKind   String
+  status        VerificationJobStatus @default(PENDING)
+  attempts      Int                   @default(0)
+  runAfter      DateTime              @default(now())
+  // Expiring lease so a crashed worker's job becomes claimable again.
+  leaseUntil    DateTime?
+  // Sanitized error summary only — never raw evidence, OCR text or student IDs.
+  lastError     String?               @db.Text
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  application   MembershipApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+
+  @@index([applicationId])
+  @@index([status, runAfter])
 }
